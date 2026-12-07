@@ -40,7 +40,7 @@ dialog{border:none;border-radius:14px;padding:0;max-width:760px;width:94vw}dialo
 dialog::backdrop{background:#0006}
 .hidden{display:none!important}
 #receiptPrint{display:none}
-@page{size:A4;margin:12mm}@media print{body *{visibility:hidden}#receiptPrint,#receiptPrint *{visibility:visible}#receiptPrint{display:block;position:absolute;left:0;top:0;width:100%;padding:0;font-size:13px}#receiptPrint table td,#receiptPrint table th{border-bottom:1px solid #999;padding:3px 5px}}
+@page{size:A4;margin:12mm}@media print{body>*:not(#receiptPrint){display:none!important}body *{visibility:hidden}#receiptPrint,#receiptPrint *{visibility:visible}#receiptPrint{display:block;position:static;width:100%;padding:0;font-size:13px}#receiptPrint table td,#receiptPrint table th{border-bottom:1px solid #999;padding:3px 5px}}
 </style>
 </head>
 <body>
@@ -343,6 +343,7 @@ async function pageDeaths(){
    <div class="row"><label>ค้นหาสมาชิก (เลขทะเบียน หรือ ชื่อ/สกุล)<input id="dq" placeholder="พิมพ์แล้วรอสักครู่"></label></div><div id="dres" style="margin-top:8px"></div>
    <form id="dform" class="hidden" style="margin-top:10px"><div class="notice" id="dsel"></div><div class="row">
     <label style="max-width:190px">วันที่เสียชีวิต<input type="date" id="dd" required max="${todayISO()}"></label>
+    <label style="max-width:190px">วันที่ยื่นคำขอรับเงิน<input type="date" id="dc" required value="${todayISO()}" max="${todayISO()}"></label>
     <label>ผู้รับเงินสงเคราะห์ (ตามลำดับสิทธิ ข้อ 22)<input id="db"></label><label style="max-width:180px">ความสัมพันธ์<input id="dr" placeholder="เช่น คู่สมรส บุตร"></label></div>
     <div class="row" style="margin-top:8px"><label>หมายเหตุ<input id="dn"></label><button class="pri">บันทึก</button></div><div id="dmsg"></div></form></div>`:''}
   <div class="card"><h2>ปิดงวด</h2><p class="muted">ระบบคำนวณจากกติกาที่มีผล ณ วันปิดงวด (ดูหรือเปลี่ยนได้ที่หน้า "กติกา" โดยอ้างเลขมติ) ผู้บันทึกปิดงวดกับผู้อนุมัติต้องเป็นคนละคน</p>
@@ -359,9 +360,10 @@ async function pageDeaths(){
     const pick=(m,hint)=>{sel=m;$('#dsel').textContent=`${nameOf(sel)} · กลุ่ม ${sel.group_code} · เลขทะเบียน ${sel.reg_no}${hint?' · '+hint:''}`;$('#dform').classList.remove('hidden');$('#dres').innerHTML='';$('#dform').scrollIntoView({behavior:'smooth',block:'center'});$('#dd').focus();};
     DTH.pick=pick;
     $('#dform').onsubmit=async e=>{e.preventDefault();if(!sel)return;
-      const {error}=await sb.from('deaths').insert({member_id:sel.id,death_date:$('#dd').value,beneficiary_name:$('#db').value.trim()||null,beneficiary_relation:$('#dr').value.trim()||null,note:$('#dn').value.trim()||null});
-      $('#dmsg').innerHTML=error?`<p class="err">${esc(/duplicate|unique/.test(error.message)?'สมาชิกรายนี้บันทึกการเสียชีวิตไว้แล้ว':error.message)}</p>`:'<p class="ok">บันทึกแล้ว</p>';
-      if(!error){$('#dform').reset();$('#dform').classList.add('hidden');$('#dq').value='';sel=null;loadDeaths();loadLegacyDeaths();}};}
+      if($('#dc').value<$('#dd').value){$('#dmsg').innerHTML='<p class="err">วันที่ยื่นคำขอต้องไม่ก่อนวันที่เสียชีวิต</p>';return}
+      const {data:nd,error}=await sb.from('deaths').insert({member_id:sel.id,death_date:$('#dd').value,reported_at:$('#dc').value,beneficiary_name:$('#db').value.trim()||null,beneficiary_relation:$('#dr').value.trim()||null,note:$('#dn').value.trim()||null}).select('id').single();
+      $('#dmsg').innerHTML=error?`<p class="err">${esc(/duplicate|unique/.test(error.message)?'สมาชิกรายนี้บันทึกการเสียชีวิตไว้แล้ว':error.message)}</p>`:`<p class="ok">บันทึกแล้ว <button type="button" id="dprint">พิมพ์ใบคำขอรับเงินสงเคราะห์</button></p>`;
+      if(!error){const did=nd.id;$('#dprint').onclick=()=>printClaim(did);$('#dform').reset();$('#dc').value=todayISO();$('#dform').classList.add('hidden');$('#dq').value='';sel=null;loadDeaths();loadLegacyDeaths();}};}
   $('#cym').onchange=()=>{DTH.ym=$('#cym').value;$('#cout').innerHTML=''};
   $('#cprev').onclick=previewCycle;
   loadCycles();loadDeaths();loadLegacyDeaths();
@@ -395,15 +397,16 @@ async function loadLegacyDeaths(){
   }catch(e){el.innerHTML=`<p class="err">${esc(e.message||e)}</p>`;}
 }
 async function loadDeaths(){
-  const [{data,error},{data:ob}]=await Promise.all([sb.from('deaths').select('id,death_date,case_no,case_year,beneficiary_name,beneficiary_relation,eligible,ineligible_reason,note,members(reg_no,prefix,first_name,last_name,group_code),cycle_deaths(cycles(ym,status))').order('death_date',{ascending:false}).limit(300),
+  const [{data,error},{data:ob}]=await Promise.all([sb.from('deaths').select('id,death_date,reported_at,case_no,case_year,beneficiary_name,beneficiary_relation,eligible,ineligible_reason,note,members(reg_no,prefix,first_name,last_name,group_code),cycle_deaths(cycles(ym,status))').order('death_date',{ascending:false}).limit(300),
     sb.from('opening_balances').select('as_of').order('as_of',{ascending:false}).limit(1)]);
   if(error){$('#dlist').innerHTML=`<p class="err">${esc(error.message)}</p>`;return}
   const cut=ob&&ob[0]?ob[0].as_of:null;
-  $('#dlist').innerHTML=`<p class="muted">ศพที่เสียชีวิตก่อนหรือตรงกับวันยอดยกมา (${thDate(cut)}) ถือว่าดำเนินการในระบบเดิมแล้ว จะไม่เข้างวดในระบบนี้</p>`+tbl('deathtab',[['เลขศพ'],['วันที่เสียชีวิต'],['กลุ่ม'],['เลขทะเบียน'],['ชื่อ-สกุล'],['ผู้รับเงิน'],['สถานะ'],['']],
+  $('#dlist').innerHTML=`<p class="muted">ศพที่เสียชีวิตก่อนหรือตรงกับวันยอดยกมา (${thDate(cut)}) ถือว่าดำเนินการในระบบเดิมแล้ว จะไม่เข้างวดในระบบนี้</p>`+tbl('deathtab',[['เลขศพ'],['วันที่เสียชีวิต'],['ยื่นคำขอ'],['กลุ่ม'],['เลขทะเบียน'],['ชื่อ-สกุล'],['ผู้รับเงิน'],['สถานะ'],[''],['']],
     data.map(d=>{const c=(d.cycle_deaths||[]).map(x=>x.cycles).find(x=>x&&x.status!=='void');
       const st=c?`เข้างวด ${ymTh(c.ym)} ${CYC_TH[c.status]}${d.eligible===false?' <span class="tag b" title="'+esc(d.ineligible_reason)+'">ไม่มีสิทธิ์</span>':''}`:cut&&d.death_date<=cut?'<span class="tag g">ระบบเดิม</span>':'<span class="tag w">รอปิดงวด</span>';
-      return [`${d.case_no}/${Number(d.case_year)+543}`,thDate(d.death_date),esc(d.members.group_code),esc(d.members.reg_no),esc(nameOf(d.members)),esc([d.beneficiary_name,d.beneficiary_relation&&'('+d.beneficiary_relation+')'].filter(Boolean).join(' ')),st,
-        !c&&can('admin','approver')?`<button class="bad" data-del="${d.id}">ลบ</button>`:''];}));
+      return [`${d.case_no}/${Number(d.case_year)+543}`,thDate(d.death_date),thDate(d.reported_at),esc(d.members.group_code),esc(d.members.reg_no),esc(nameOf(d.members)),esc([d.beneficiary_name,d.beneficiary_relation&&'('+d.beneficiary_relation+')'].filter(Boolean).join(' ')),st,
+        `<button data-claim="${d.id}">ใบคำขอ</button>`,!c&&can('admin','approver')?`<button class="bad" data-del="${d.id}">ลบ</button>`:''];}));
+  $('#dlist').querySelectorAll('button[data-claim]').forEach(b=>b.onclick=()=>printClaim(b.dataset.claim));
   $('#dlist').querySelectorAll('button[data-del]').forEach(b=>b.onclick=async()=>{if(!confirm('ลบรายการศพนี้ (บันทึกผิด)?'))return;
     const {error}=await sb.from('deaths').delete().eq('id',b.dataset.del);if(error)alert(error.message);loadDeaths();});
 }
@@ -763,6 +766,46 @@ async function printApplication(id){
   <div style="border-top:1px solid #999;margin-top:22px;padding-top:6px;font-size:13px"><b>สำหรับเจ้าหน้าที่</b> ตรวจสอบหลักฐานแล้ว ☐ สำเนาบัตรประชาชน ☐ สำเนาทะเบียนบ้าน ☐ ชำระเงินแล้ว ใบเสร็จเลขที่ ....................
   <br>ที่ประชุมคณะกรรมการ ครั้งที่ ......../........ วันที่ .................................... ☐ อนุมัติ ☐ ไม่อนุมัติ เป็นสมาชิกตั้งแต่วันที่ ${line(m.join_date?longDate(m.join_date):'',140)}
   <div style="display:flex;gap:10px">${sig('เจ้าหน้าที่ผู้รับสมัคร')}${sig('นายกสมาคม / ผู้ได้รับมอบหมาย')}</div></div></div>`);
+}
+
+async function printClaim(id){
+  const {data:d,error}=await sb.from('deaths').select('*,members(*),cycle_deaths(cycles(ym,status,totals,rules_snapshot)),payouts(installment,net,paid_date,beneficiary_name)').eq('id',id).single();
+  if(error){alert(error.message);return}
+  const m=d.members||{},[{data:bens},{data:pv}]=await Promise.all([sb.from('beneficiaries').select('*').eq('member_id',m.id).order('priority'),
+    PRIV_ROLES.includes(ME.role)?sb.from('member_private').select('national_id').eq('member_id',m.id).maybeSingle():Promise.resolve({data:null})]);
+  const g=GROUPS.find(x=>x.code===m.group_code)||{},B=bens||[],rows=[...B,...Array(Math.max(0,3-B.length)).fill(null)];
+  const c=(d.cycle_deaths||[]).map(x=>x.cycles).find(x=>x&&x.status!=='void'),cd=c?((c.totals||{}).deaths||[]).find(x=>x.death_id===d.id):null;
+  const P=[].concat(d.payouts||[]),p1=P.find(x=>x.installment===1),p2=P.find(x=>x.installment===2);
+  const due7=d.reported_at?new Date(new Date(d.reported_at+'T00:00:00').getTime()+7*864e5).toISOString().slice(0,10):null;
+  const line=(v,w)=>v?`<u>&nbsp;${esc(v)}&nbsp;</u>`:`<span style="display:inline-block;min-width:${w||120}px;border-bottom:1px dotted #555">&nbsp;</span>`;
+  const sig=t=>`<div style="flex:1;text-align:center;margin-top:16px">ลงชื่อ ....................................<br>(....................................)<br>${t}</div>`;
+  const amt=(v)=>v!=null&&v!==''?baht(v):'........................';
+  printHtml(`<div style="font-size:12.5px;line-height:1.45">
+  <div style="display:flex;justify-content:space-between"><span>เลขศพที่ ${line(d.case_no?d.case_no+'/'+(Number(d.case_year)+543):'',70)}</span><span>รับคำขอเลขที่ ${line('',70)}</span></div>
+  <div style="text-align:center"><b style="font-size:17px">${ORG_NAME}</b><br><b style="font-size:16px">คำขอรับเงินสงเคราะห์ กรณีสมาชิกถึงแก่กรรม</b></div>
+  <div style="text-align:right">เขียนที่ ${line('',150)}<br>วันที่ ${line(d.reported_at?longDate(d.reported_at):'',150)}</div>
+  <p><b>1. ผู้ยื่นคำขอ</b> ข้าพเจ้า ${line(d.beneficiary_name,200)} เลขประจำตัวประชาชน ${line('',150)} อายุ ${line('',40)} ปี
+  ที่อยู่ ${line('',330)} โทรศัพท์ ${line('',110)} เกี่ยวข้องเป็น ${line(d.beneficiary_relation,90)} ของผู้ถึงแก่กรรม</p>
+  <p><b>2. ผู้ถึงแก่กรรม</b> ${line(nameOf(m),200)} เลขทะเบียนสมาชิก ${line(m.reg_no,70)} กลุ่ม ${line(m.group_code,35)} สาขา ${line(brName(g.branch_code),70)}
+  เลขประจำตัวประชาชน ${line(pv&&pv.national_id,150)} ถึงแก่กรรมเมื่อวันที่ ${line(longDate(d.death_date),140)}
+  ด้วยสาเหตุ ${line('',170)} ณ ${line('',170)} ใบมรณบัตรเลขที่ ${line('',110)}</p>
+  <p style="margin:2px 0"><b>3. ผู้รับเงินสงเคราะห์ตามที่สมาชิกระบุไว้ในทะเบียน</b> (ผู้มีลำดับก่อนมีสิทธิก่อน ข้อบังคับ ข้อ 22)</p>
+  <table style="width:100%;border-collapse:collapse" border="1" cellpadding="3"><tr><th style="width:55px">ลำดับ</th><th>ชื่อ-สกุล</th><th style="width:140px">ความสัมพันธ์</th><th style="width:160px">หมายเหตุ</th></tr>
+  ${rows.map((b,i)=>`<tr><td style="text-align:center">${b?b.priority:i+1}</td><td>${b?esc(b.full_name):'&nbsp;'}</td><td>${b?esc(b.relation):''}</td><td></td></tr>`).join('')}</table>
+  <p style="margin:6px 0 2px"><b>4. เอกสารประกอบ</b> ☐ สำเนาใบมรณบัตร ☐ สำเนาทะเบียนบ้านผู้ถึงแก่กรรม (ประทับตาย) ☐ สำเนาบัตรประชาชนผู้ยื่นคำขอ ☐ สำเนาทะเบียนบ้านผู้ยื่นคำขอ
+  ☐ หลักฐานความสัมพันธ์ (ทะเบียนสมรส / สูติบัตร / อื่น ๆ) ☐ หนังสือมอบอำนาจ (ถ้ามี) ☐ สำเนาสมุดบัญชีเงินฝาก (กรณีโอน)</p>
+  <p style="text-indent:2em;margin:4px 0">ข้าพเจ้าขอรับเงินสงเคราะห์ของผู้ถึงแก่กรรมดังกล่าว โดยขอรับเป็น ☐ เงินสด ☐ โอนเข้าบัญชี ธนาคาร/สหกรณ์ ${line('',130)} เลขที่บัญชี ${line('',130)}
+  และขอรับรองว่าข้อความข้างต้นและเอกสารที่แนบเป็นความจริง หากปรากฏภายหลังว่าข้าพเจ้าไม่มีสิทธิ ข้าพเจ้ายินยอมคืนเงินที่ได้รับทั้งหมดแก่สมาคมฯ</p>
+  <div style="display:flex;gap:10px">${sig('ผู้ยื่นคำขอ')}${sig('พยาน')}${sig('พยาน')}</div>
+  <div style="border-top:1px solid #999;margin-top:8px;padding-top:3px"><b>สำหรับเจ้าหน้าที่</b> ตรวจสอบแล้ว ☐ เป็นสมาชิกและมีสิทธิ ☐ ผู้ยื่นคำขอเป็นผู้มีสิทธิตามลำดับ ☐ เอกสารครบถ้วน
+  ${c?`<br>เข้างวด ${ymTh(c.ym)} ${cd&&!cd.eligible?'<b>ไม่มีสิทธิ์: '+esc(cd.reason||'')+'</b>':`เงินสงเคราะห์งวดที่ 1 (สุทธิหลังหักค่าจัดการ) <b>${amt(cd&&cd.heir1)}</b> บาท ยอดค้างเก็บรอจ่ายงวดที่ 2 ประมาณ ${amt(cd&&cd.left_net!=null?cd.left_net:'')} บาท`}`:'<br>ยังไม่เข้างวด (คำนวณยอดเงินหลังปิดงวด)'}
+  <br>กำหนดจ่ายงวดที่ 1 ภายใน 7 วันนับจากวันรับคำขอ ${due7?'(ภายในวันที่ '+longDate(due7)+')':''}
+  <div style="display:flex;gap:10px">${sig('เจ้าหน้าที่ผู้รับคำขอ')}${sig('ผู้ตรวจสอบ')}</div></div>
+  <div style="border-top:1px solid #999;margin-top:6px;padding-top:3px"><b>การอนุมัติจ่าย</b> ☐ อนุมัติ ☐ ไม่อนุมัติ เพราะ ${line('',300)}
+  <div style="display:flex;gap:10px">${sig('นายกสมาคม')}${sig('กรรมการ')}${sig('กรรมการ')}</div></div>
+  <div style="border-top:1px solid #999;margin-top:6px;padding-top:3px"><b>การรับเงิน</b>
+  <table style="width:100%;border-collapse:collapse;margin-top:3px" border="1" cellpadding="3"><tr><th style="width:55px">งวด</th><th>จำนวนเงิน (บาท)</th><th>วันที่รับเงิน</th><th>ลงชื่อผู้รับเงิน</th><th>ลงชื่อผู้จ่ายเงิน</th></tr>
+  ${[p1,p2].map((x,i)=>`<tr><td style="text-align:center">${i+1}</td><td style="text-align:right">${x?baht(x.net):''}</td><td>${x&&x.paid_date?longDate(x.paid_date):''}</td><td style="height:26px"></td><td></td></tr>`).join('')}</table></div></div>`);
 }
 
 /* ===== รายงานส่งนายทะเบียน ===== */
