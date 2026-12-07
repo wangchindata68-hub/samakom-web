@@ -95,7 +95,7 @@ function renderLogin(msg){
   <button class="pri" style="width:100%">เข้าสู่ระบบ</button><div class="err" id="le">${esc(msg||'')}</div></form>
   <p style="text-align:center;margin:14px 0 0"><a href="#" id="boot" class="muted">ตั้งค่าผู้ดูแลระบบคนแรก</a></p></div></div>`;
   $('#lf').onsubmit=async e=>{e.preventDefault();$('#le').textContent='กำลังเข้าสู่ระบบ...';
-    const u=$('#lu').value.trim();const email=u.includes('@')?u:`${u}@${DOMAIN}`;
+    const u=$('#lu').value.trim().toLowerCase();const email=u.includes('@')?u:`${u}@${DOMAIN}`;
     const {error}=await sb.auth.signInWithPassword({email:email.toLowerCase(),password:$('#lp').value});
     if(error){$('#le').textContent='ชื่อผู้ใช้หรือรหัสผ่านไม่ถูกต้อง';return}start();};
   $('#boot').onclick=e=>{e.preventDefault();renderBootstrap()};
@@ -104,13 +104,13 @@ function renderBootstrap(){
   $('#app').innerHTML=`<div class="login"><div class="card"><h2>ตั้งค่าผู้ดูแลระบบคนแรก</h2>
   <p class="muted">ใช้ได้ครั้งเดียว ต้องมีรหัสตั้งระบบที่ได้รับจากผู้ติดตั้ง</p>
   <form id="bf"><label>รหัสตั้งระบบ<input id="bc" required></label><br><label>ชื่อ-สกุล<input id="bn" required></label><br>
-  <label>ชื่อผู้ใช้ (ภาษาอังกฤษ)<input id="bu" required pattern="[A-Za-z0-9._-]+"></label><br>
+  <label>ชื่อผู้ใช้ (ภาษาอังกฤษ)<input id="bu" required pattern="[A-Za-z0-9._-]{2,31}" autocapitalize="none" spellcheck="false"><small style="display:block;color:#777">ภาษาอังกฤษตัวเล็กหรือตัวเลข ไม่มีเว้นวรรค เช่น jantira</small></label><br>
   <label>รหัสผ่าน (อย่างน้อย 8 ตัว)<input id="bp" type="password" minlength="8" required></label><br>
   <button class="pri" style="width:100%">สร้างบัญชีผู้ดูแล</button><div class="err" id="be"></div></form>
   <p style="text-align:center"><a href="#" id="back" class="muted">กลับไปหน้าเข้าสู่ระบบ</a></p></div></div>`;
   $('#back').onclick=e=>{e.preventDefault();renderLogin()};
   $('#bf').onsubmit=async e=>{e.preventDefault();$('#be').textContent='กำลังสร้าง...';
-    try{await fn({action:'bootstrap',code:$('#bc').value.trim(),full_name:$('#bn').value.trim(),username:$('#bu').value.trim(),password:$('#bp').value});
+    try{await fn({action:'bootstrap',code:$('#bc').value.trim(),full_name:$('#bn').value.trim(),username:$('#bu').value.trim().toLowerCase(),password:$('#bp').value});
       renderLogin('สร้างบัญชีผู้ดูแลแล้ว เข้าสู่ระบบได้เลย');}catch(err){$('#be').textContent=err.message}};
 }
 async function start(){
@@ -315,11 +315,11 @@ async function pageUsers(){
   <button class="pri" id="uadd">เพิ่มผู้ใช้งาน</button><div id="ulist" style="margin-top:12px"><p class="muted">กำลังโหลด...</p></div></div>`;
   $('#uadd').onclick=()=>{openDlg(`<h2>เพิ่มผู้ใช้งาน</h2><form id="uf"><div class="row"><label>ชื่อ-สกุล<input id="un" required></label>
    <label>บทบาท<select id="ur">${Object.entries(ROLE_TH).map(([k,v])=>`<option value="${k}" ${k==='cashier'?'selected':''}>${v}</option>`).join('')}</select></label></div><div class="row" style="margin-top:8px">
-   <label>ชื่อผู้ใช้ (ภาษาอังกฤษ ใช้ล็อกอิน)<input id="uu" required pattern="[A-Za-z0-9._-]+"></label><label>รหัสผ่านเริ่มต้น (อย่างน้อย 8 ตัว)<input id="up" required minlength="8"></label></div>
+   <label>ชื่อผู้ใช้ (ภาษาอังกฤษ ใช้ล็อกอิน)<input id="uu" required pattern="[A-Za-z0-9._-]{2,31}" autocapitalize="none" spellcheck="false" placeholder="เช่น somchai"></label><label>รหัสผ่านเริ่มต้น (อย่างน้อย 8 ตัว)<input id="up" required minlength="8"></label></div>
    <p class="muted">แจ้งชื่อผู้ใช้และรหัสผ่านให้เจ้าหน้าที่ แล้วให้เปลี่ยนรหัสผ่านเองหลังเข้าระบบครั้งแรก</p>
    <div class="row"><button class="pri">สร้างบัญชี</button><button type="button" onclick="closeDlg()">ยกเลิก</button></div><div class="err" id="ux"></div></form>`);
    $('#uf').onsubmit=async e=>{e.preventDefault();$('#ux').textContent='กำลังสร้าง...';
-     try{await fn({action:'create',full_name:$('#un').value.trim(),role:$('#ur').value,username:$('#uu').value.trim(),password:$('#up').value});closeDlg();loadUsers();}catch(err){$('#ux').textContent=err.message}};};
+     try{await fn({action:'create',full_name:$('#un').value.trim(),role:$('#ur').value,username:$('#uu').value.trim().toLowerCase(),password:$('#up').value});closeDlg();loadUsers();}catch(err){$('#ux').textContent=err.message}};};
   loadUsers();
 }
 async function loadUsers(){
