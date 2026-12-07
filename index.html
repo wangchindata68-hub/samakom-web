@@ -491,8 +491,32 @@ let RCN={ym:''};
 async function pageRecon(){
   RCN.ym=RCN.ym||curYm();
   $('#main').innerHTML=`<div class="card"><h2>กระทบยอดรายวัน</h2><p class="muted">เทียบยอดที่ระบบรับเงินแต่ละวัน กับยอดเข้าบัญชีตามสมุดบัญชีสหกรณ์ เงินสดต้องนำฝากสหกรณ์ ถือเงินสดได้ไม่เกินวงเงินตามข้อ 47</p>
-  <div class="row"><label style="max-width:220px">เดือน<select id="rym">${monthOpts(RCN.ym)}</select></label></div><div id="rout" style="margin-top:12px"><p class="muted">กำลังโหลด...</p></div></div>`;
+  <div class="row"><label style="max-width:220px">เดือน<select id="rym">${monthOpts(RCN.ym)}</select></label></div><div id="rout" style="margin-top:12px"><p class="muted">กำลังโหลด...</p></div></div>
+  <div class="card"><h2>สรุปกระทบยอดย้อนหลังรายเดือน</h2><p class="muted">สรุปจากใบเสร็จในระบบและยอดตามสมุดที่บันทึกไว้ในตารางกระทบยอด กด "ดูรายวัน" เพื่อเปิดรายละเอียดของเดือนนั้นด้านบน</p>
+  <div class="row"><label style="max-width:220px">ตั้งแต่เดือน<select id="rmf">${monthOpts(RCN.mf||ymAdd(curYm(),-11))}</select></label><label style="max-width:220px">ถึงเดือน<select id="rmt">${monthOpts(RCN.mt||curYm())}</select></label></div>
+  <div id="rmon" style="margin-top:12px"><p class="muted">กำลังโหลด...</p></div></div>`;
   $('#rym').onchange=()=>{RCN.ym=$('#rym').value;loadRecon()};loadRecon();
+  ['#rmf','#rmt'].forEach(x=>$(x).onchange=()=>{RCN.mf=$('#rmf').value;RCN.mt=$('#rmt').value;loadReconMonths()});loadReconMonths();
+}
+async function loadReconMonths(){
+  const el=$('#rmon');let mf=$('#rmf').value,mt=$('#rmt').value;if(mf>mt)[mf,mt]=[mt,mf];
+  const from=mf+'-01',to=lastDay(mt);
+  const [{data:days,error},rec,lim]=await Promise.all([sb.rpc('rpt_daily',{p_from:from,p_to:to}),fetchAll(()=>sb.from('daily_recon').select('recon_date,book_amount').gte('recon_date',from).lte('recon_date',to).order('recon_date')),ruleNow('cash_limit',to)]);
+  if(error){el.innerHTML=`<p class="err">${esc(error.message)}</p>`;return}
+  const limit=Number(lim||5000),D=new Map(),M=new Map();
+  for(let m=mf;m<=mt;m=ymAdd(m,1))M.set(m,{m,n:0,cash:0,bank:0,days:0,book:0,bsys:0,has:0,diff:0,miss:0,over:0});
+  (days||[]).forEach(d=>D.set(d.d,{cash:+d.cash,bank:+d.bank,n:+d.receipts||0}));
+  (rec||[]).forEach(r=>{const x=D.get(r.recon_date)||{cash:0,bank:0,n:0};x.book=r.book_amount;D.set(r.recon_date,x)});
+  D.forEach((x,d)=>{const s=M.get(d.slice(0,7));if(!s)return;const sys=x.cash+x.bank;s.n+=x.n;s.cash+=x.cash;s.bank+=x.bank;
+    if(x.n||sys)s.days++;if(x.cash>limit)s.over++;
+    if(x.book==null){if(x.n||sys)s.miss++}else{s.book+=Number(x.book);s.bsys+=sys;s.has++;if(Math.abs(Number(x.book)-sys)>0.004)s.diff++}});
+  const L=[...M.values()].reverse(),T={n:0,cash:0,bank:0,book:0,bsys:0,diff:0,miss:0,over:0};
+  el.innerHTML=tbl('reconmon',[['เดือน'],['วันที่มีรับเงิน',1],['ใบเสร็จ',1],['เงินสด',1],['โอน/หักบัญชี',1],['ระบบรับรวม',1],['ยอดตามสมุด',1],['ผลต่าง',1],['ผลกระทบยอด'],['']],
+    L.map(s=>{for(const k in T)T[k]+=s[k];const sys=s.cash+s.bank,df=s.book-s.bsys;
+      const st=!s.days&&!s.has?'<span class="muted">ไม่มีรายการ</span>':[s.miss?`<span class="tag w">ยังไม่กรอก ${s.miss} วัน</span>`:'',s.diff?`<span class="tag b">ไม่ตรง ${s.diff} วัน</span>`:'',s.over?`<span class="tag b">เงินสดเกินวงเงิน ${s.over} วัน</span>`:'',!s.miss&&!s.diff?'<span class="tag">ตรงกันทุกวัน</span>':''].join(' ');
+      return [ymTh(s.m),n0(s.days),n0(s.n),baht(s.cash),baht(s.bank),'<b>'+baht(sys)+'</b>',s.has?baht(s.book):'',s.has?(Math.abs(df)<0.005?'0.00':`<span style="color:var(--bad)">${baht(df)}</span>`):'',st,`<button data-ym="${s.m}">ดูรายวัน</button>`];}),
+    ['รวม','',n0(T.n),baht(T.cash),baht(T.bank),baht(T.cash+T.bank),baht(T.book),Math.abs(T.book-T.bsys)<0.005?'0.00':baht(T.book-T.bsys),[T.miss?`ยังไม่กรอก ${T.miss} วัน`:'',T.diff?`ไม่ตรง ${T.diff} วัน`:''].filter(Boolean).join(' · '),'']);
+  el.querySelectorAll('button[data-ym]').forEach(b=>b.onclick=()=>{RCN.ym=b.dataset.ym;$('#rym').innerHTML=monthOpts(RCN.ym);loadRecon();$('#rym').scrollIntoView({behavior:'smooth',block:'center'});});
 }
 async function loadRecon(){
   const ym=RCN.ym,from=ym+'-01',to=lastDay(ym),td=todayISO(),edit=can('admin','cashier','approver');
@@ -515,7 +539,7 @@ async function loadRecon(){
    ${tbl('recontab',[['วันที่'],['ใบเสร็จ',1],['เงินสด',1],['โอน/หักบัญชี',1],['ระบบรับรวม',1],['ยอดเข้าบัญชีตามสมุด',1],['ผลต่าง',1],['หมายเหตุ']],body)}
    ${edit?`<div class="row" style="margin-top:8px"><label style="max-width:200px">เพิ่มวันที่ไม่มีการรับเงิน<input type="date" id="radd" min="${ym}-01" max="${to<td?to:td}"></label><button id="raddb">เพิ่ม</button></div>`:''}<div id="rmsg2"></div>`;
   const save=async(d,patch)=>{const {error}=await sb.from('daily_recon').upsert({recon_date:d,...patch},{onConflict:'recon_date'});
-    $('#rmsg2').innerHTML=error?`<p class="err">${esc(error.message)}</p>`:'<p class="ok">บันทึกแล้ว</p>';if(!error)loadRecon();};
+    $('#rmsg2').innerHTML=error?`<p class="err">${esc(error.message)}</p>`:'<p class="ok">บันทึกแล้ว</p>';if(!error){loadRecon();if($('#rmon'))loadReconMonths();}};
   $('#rout').querySelectorAll('input[data-book]').forEach(i=>i.onchange=()=>save(i.dataset.book,{book_amount:i.value===''?null:Number(i.value)}));
   $('#rout').querySelectorAll('input[data-note]').forEach(i=>i.onchange=()=>save(i.dataset.note,{note:i.value.trim()||null}));
   if($('#raddb'))$('#raddb').onclick=()=>{const d=$('#radd').value;if(d)save(d,{book_amount:0});};
