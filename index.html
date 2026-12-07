@@ -40,7 +40,7 @@ dialog{border:none;border-radius:14px;padding:0;max-width:760px;width:94vw}dialo
 dialog::backdrop{background:#0006}
 .hidden{display:none!important}
 #receiptPrint{display:none}
-@media print{body *{visibility:hidden}#receiptPrint,#receiptPrint *{visibility:visible}#receiptPrint{display:block;position:absolute;left:0;top:0;width:100%;padding:10mm;font-size:13px}#receiptPrint table td,#receiptPrint table th{border-bottom:1px solid #999;padding:3px 5px}}
+@page{size:A4;margin:12mm}@media print{body *{visibility:hidden}#receiptPrint,#receiptPrint *{visibility:visible}#receiptPrint{display:block;position:absolute;left:0;top:0;width:100%;padding:0;font-size:13px}#receiptPrint table td,#receiptPrint table th{border-bottom:1px solid #999;padding:3px 5px}}
 </style>
 </head>
 <body>
@@ -147,7 +147,7 @@ function changePw(){
 const groupOpts=(sel,all=true)=>(all?'<option value="">ทุกกลุ่ม</option>':'<option value="">เลือกกลุ่ม</option>')+GROUPS.map(g=>`<option value="${g.code}" ${g.code===sel?'selected':''}>กลุ่ม ${g.code}</option>`).join('');
 
 /* ===== ทะเบียนสมาชิก ===== */
-let MF={q:'',g:'',st:'',rev:false,page:0};
+let MF={q:'',g:'',st:'',rev:false,page:0},BEN={};
 async function pageMembers(){
   $('#main').innerHTML=`<div class="notice">ยอดเงินในระบบตอนนี้เป็น <b>ยอดทดลอง</b> จาก Google Sheet (ณ 30 พ.ย. 69) จะแทนด้วยยอดยกมาที่ถูกต้องหลังปิดบัญชี 31 ธ.ค. 69</div>
   <div class="card"><div id="kpi" class="kpi"></div></div>
@@ -178,10 +178,12 @@ async function loadMembers(){
   const per=100;$('#mlist').innerHTML='<p class="muted">กำลังโหลด...</p>';
   const {data,count,error}=await memberQuery('*',{count:'exact'}).order('group_code').order('reg_no').range(MF.page*per,MF.page*per+per-1);
   if(error){$('#mlist').innerHTML=`<p class="err">${esc(error.message)}</p>`;return}
+  BEN={};if(data.length){const {data:bs}=await sb.from('beneficiaries').select('member_id,priority,full_name,relation').in('member_id',data.map(x=>x.id)).order('priority');(bs||[]).forEach(b=>(BEN[b.member_id]=BEN[b.member_id]||[]).push(b));}
   const pages=Math.ceil((count||0)/per);
-  $('#mlist').innerHTML=`<p class="muted">พบ ${(count||0).toLocaleString()} ราย</p><div class="scroll"><table><thead><tr><th>กลุ่ม</th><th>เลขทะเบียน</th><th>ชื่อ-สกุล</th><th>สถานะ</th><th class="n">ล่วงหน้าคงเหลือ</th><th class="n">ค้างยกมา</th><th></th></tr></thead><tbody>
+  $('#mlist').innerHTML=`<p class="muted">พบ ${(count||0).toLocaleString()} ราย</p><div class="scroll"><table><thead><tr><th>กลุ่ม</th><th>เลขทะเบียน</th><th>ชื่อ-สกุล</th><th>สถานะ</th><th>ผู้รับผลประโยชน์ (ตามลำดับ)</th><th class="n">ล่วงหน้าคงเหลือ</th><th class="n">ค้างยกมา</th><th></th></tr></thead><tbody>
   ${data.map(m=>`<tr><td>${esc(m.group_code)}</td><td>${esc(m.reg_no)}</td><td>${esc(nameOf(m))} ${m.needs_review?'<span class="tag w" title="'+esc(m.needs_review)+'">ต้องตรวจ</span>':''}</td>
    <td><span class="tag ${m.status==='active'?'':m.status==='deceased'?'g':'b'}">${STATUS_TH[m.status]}</span></td>
+   <td style="font-size:13px">${(BEN[m.id]||[]).map((b,i)=>`${i+1}. ${esc(b.full_name)}${b.relation?' ('+esc(b.relation)+')':''}`).join('<br>')||'<span class="muted">ยังไม่ระบุ</span>'}</td>
    <td class="n">${baht(m.advance_now)}</td><td class="n">${baht(m.arrears_carried)}</td><td><button data-id="${m.id}">ดู</button></td></tr>`).join('')}
   </tbody></table></div><div class="row" style="margin-top:8px">${MF.page>0?'<button id="pp">ก่อนหน้า</button>':''}<span class="muted">หน้า ${MF.page+1} / ${pages||1}</span>${MF.page<pages-1?'<button id="np2">ถัดไป</button>':''}</div>`;
   $('#mlist').querySelectorAll('button[data-id]').forEach(b=>b.onclick=()=>memberDetail(b.dataset.id));
@@ -597,12 +599,13 @@ async function memberDetail(id){
    <label style="margin-top:8px">หมายเหตุต้องตรวจ (ลบข้อความเมื่อตรวจแล้ว)<input id="er" value="${esc(m.needs_review)}"></label>`:''}
   ${canPriv?`<div class="row" style="margin-top:8px"><button class="pri" id="esave">บันทึกข้อมูลทะเบียน</button></div>`:''}<div id="emsg"></div>
   <h3>ผู้รับเงินสงเคราะห์ (เรียงตามลำดับสิทธิ ข้อ 22)</h3>
-  ${bens&&bens.length?`<table><tr><th>ลำดับ</th><th>ชื่อ-สกุล</th><th>ความสัมพันธ์</th><th>โทรศัพท์</th><th></th></tr>${bens.map(b=>`<tr><td>${b.priority}</td><td>${esc(b.full_name)}</td><td>${esc(b.relation)}</td><td>${esc(b.phone)}</td><td>${edit?`<button class="bad" data-bdel="${b.id}">ลบ</button>`:''}</td></tr>`).join('')}</table>`:'<p class="muted">ยังไม่ได้ระบุ</p>'}
+  ${bens&&bens.length?`<table><tr><th>ลำดับ</th><th>ชื่อ-สกุล</th><th>ความสัมพันธ์</th><th>โทรศัพท์</th><th></th></tr>${bens.map((b,i)=>`<tr><td>${i+1}</td><td>${esc(b.full_name)}</td><td>${esc(b.relation)}</td><td>${esc(b.phone)}</td><td>${edit?`${i>0?`<button data-bup="${i}" title="เลื่อนขึ้น">▲</button>`:''} ${i<bens.length-1?`<button data-bup="${i+1}" title="เลื่อนลง">▼</button>`:''} <button class="bad" data-bdel="${b.id}">ลบ</button>`:''}</td></tr>`).join('')}</table>`:'<p class="muted">ยังไม่ได้ระบุ</p>'}
   ${canPriv?`<div class="row" style="margin-top:6px"><label style="max-width:80px">ลำดับ<input id="bp" type="number" min="1" value="${(bens||[]).length+1}"></label><label>ชื่อ-สกุลผู้รับเงิน<input id="bn"></label>
    <label style="max-width:160px">ความสัมพันธ์<select id="br">${['คู่สมรส','บุตร','บิดา','มารดา','ผู้อุปการะ','อื่น ๆ'].map(x=>`<option>${x}</option>`).join('')}</select></label><label style="max-width:150px">โทรศัพท์<input id="bt"></label><button id="badd">เพิ่มผู้รับเงิน</button></div><div id="bmsg"></div>`:''}
   <h3>ยอดรายเดือนจาก Sheet (อ้างอิง)</h3><p class="muted">${Object.entries(lm).map(([k,v])=>`${k}: ${baht(v)}`).join(' · ')||'ไม่มี'}</p>
   <h3>รายการรับเงินในระบบ</h3>${lines&&lines.length?`<table><tr><th>ใบเสร็จ</th><th>วันที่</th><th>ประเภท</th><th class="n">จำนวน</th></tr>${lines.map(l=>`<tr><td>${esc(l.receipt_batches.receipt_no)}</td><td>${thDate(l.receipt_batches.received_on)}</td><td>${KIND_TH[l.kind]}${l.receipt_batches.reverses?' (ยกเลิก)':''}</td><td class="n">${baht(l.amount)}</td></tr>`).join('')}</table>`:'<p class="muted">ยังไม่มี</p>'}
-  <div class="row" style="margin-top:12px"><button onclick="closeDlg()">ปิด</button></div>`);
+  <div class="row" style="margin-top:12px">${canPriv?'<button class="pri" id="mprint">พิมพ์ใบสมัคร / หนังสือระบุผู้รับเงิน</button>':''}<button onclick="closeDlg()">ปิด</button></div>`);
+  if($('#mprint'))$('#mprint').onclick=()=>printApplication(id);
   const msg=(el,t,ok)=>$(el).innerHTML=`<p class="${ok?'ok':'err'}">${esc(t)}</p>`;
   if($('#es'))$('#es').onchange=()=>{$('#leftw').style.display=['resigned','terminated'].includes($('#es').value)?'':'none'};
   if($('#aok'))$('#aok').onclick=async()=>{const {error}=await sb.from('members').update({status:'active',join_date:$('#ajd').value}).eq('id',id);if(error)return msg('#emsg',error.message);memberDetail(id);loadMembers();loadKpi();};
@@ -619,6 +622,8 @@ async function memberDetail(id){
   if($('#badd'))$('#badd').onclick=async()=>{if(!$('#bn').value.trim())return msg('#bmsg','กรอกชื่อผู้รับเงิน');
     const {error}=await sb.from('beneficiaries').insert({member_id:id,priority:Number($('#bp').value)||1,full_name:$('#bn').value.trim(),relation:$('#br').value,phone:$('#bt').value.trim()||null});
     if(error)return msg('#bmsg',error.message);memberDetail(id);};
+  document.querySelectorAll('#dlgBody [data-bup]').forEach(b=>b.onclick=async()=>{const i=+b.dataset.bup,L=bens.map(x=>x.id);[L[i-1],L[i]]=[L[i],L[i-1]];
+    for(let k=0;k<L.length;k++){const {error}=await sb.from('beneficiaries').update({priority:k+1}).eq('id',L[k]);if(error){alert(error.message);break}}memberDetail(id);});
   document.querySelectorAll('#dlgBody [data-bdel]').forEach(b=>b.onclick=async()=>{if(!confirm('ลบผู้รับเงินรายนี้?'))return;const {error}=await sb.from('beneficiaries').delete().eq('id',b.dataset.bdel);if(error)alert(error.message);memberDetail(id);});
 }
 async function newMember(){
@@ -641,7 +646,42 @@ async function newMember(){
     const bs=[1,2,3].filter(i=>$('#bn'+i).value.trim()).map(i=>({member_id:m.id,priority:i,full_name:$('#bn'+i).value.trim(),relation:$('#br'+i).value}));
     const {error:e2}=bs.length?await sb.from('beneficiaries').insert(bs):{error:null};
     if(e1||e2){$('#nx').textContent='บันทึกใบสมัครแล้ว แต่ข้อมูลบางส่วนไม่สำเร็จ: '+(e1||e2).message;return}
-    closeDlg();MF={q:'',g:'',st:'pending',rev:false,page:0};pageMembers();};
+    const nm=$('#np').value+$('#nfn').value.trim()+' '+$('#nln').value.trim();MF={q:'',g:'',st:'pending',rev:false,page:0};pageMembers();
+    openDlg(`<h2>บันทึกใบสมัครแล้ว</h2><p>${esc(nm)} สถานะรออนุมัติ พิมพ์ใบสมัครให้ผู้สมัครและพยานลงนาม แล้วเก็บเข้าแฟ้ม</p><div class="row"><button class="pri" id="np2">พิมพ์ใบสมัคร</button><button onclick="closeDlg()">ปิด</button></div>`);
+    $('#np2').onclick=()=>printApplication(m.id);};
+}
+
+/* ===== พิมพ์ใบสมัคร / หนังสือระบุผู้รับเงินสงเคราะห์ ===== */
+function printHtml(html){$('#receiptPrint').innerHTML=html;setTimeout(()=>window.print(),50);}
+const longDate=s=>s?new Date(s).toLocaleDateString('th-TH',{year:'numeric',month:'long',day:'numeric'}):'......................................';
+async function printApplication(id){
+  const [{data:m},{data:p},{data:bens},fee,adv]=await Promise.all([
+    sb.from('members').select('*').eq('id',id).single(),
+    sb.from('member_private').select('*').eq('member_id',id).maybeSingle(),
+    sb.from('beneficiaries').select('*').eq('member_id',id).order('priority'),
+    ruleNow('entry_fee'),ruleNow('advance_deposit')]);
+  const g=GROUPS.find(x=>x.code===m.group_code)||{},pp=p||{},B=bens||[];
+  const rows=[...B,...Array(Math.max(0,3-B.length)).fill(null)];
+  const line=(v,w)=>v?`<u>&nbsp;${esc(v)}&nbsp;</u>`:`<span style="display:inline-block;min-width:${w||120}px;border-bottom:1px dotted #555">&nbsp;</span>`;
+  const sig=t=>`<div style="flex:1;text-align:center;margin-top:34px">ลงชื่อ ........................................<br>(........................................)<br>${t}</div>`;
+  printHtml(`<div style="font-size:14px;line-height:1.75">
+  <div style="text-align:right">เลขทะเบียน ${line(m.reg_no,80)} กลุ่ม ${line(m.group_code,40)}</div>
+  <div style="text-align:center"><b style="font-size:17px">${ORG_NAME}</b><br><b style="font-size:16px">ใบสมัครเข้าเป็นสมาชิก และหนังสือระบุผู้รับเงินสงเคราะห์</b></div>
+  <div style="text-align:right">เขียนที่ ${line('',160)}<br>วันที่ ${line(m.applied_on?longDate(m.applied_on):'',160)}</div>
+  <p>ข้าพเจ้า ${line(nameOf(m),220)} เพศ ${line(m.gender,40)} เลขประจำตัวประชาชน ${line(pp.national_id,150)}
+  เกิดวันที่ ${line(pp.birth_date?longDate(pp.birth_date):'',140)} อายุ ${line(pp.birth_date?thAge(pp.birth_date):'',50)}
+  ที่อยู่ ${line(pp.address,320)} โทรศัพท์ ${line(pp.phone,110)}
+  เป็นสมาชิกสหกรณ์ เลขที่ ${line(m.coop_member_no,90)} สังกัดกลุ่ม ${line(m.group_code,40)} สาขา ${line(brName(g.branch_code),80)}</p>
+  <p style="text-indent:2em">มีความประสงค์ขอสมัครเข้าเป็นสมาชิกของสมาคมฯ และขอรับรองว่าข้อความข้างต้นเป็นความจริง ข้าพเจ้ายินยอมปฏิบัติตามข้อบังคับ ระเบียบ และมติของสมาคมฯ ทุกประการ
+  พร้อมนี้ได้ชำระค่าสมัคร ${baht(fee)} บาท และเงินสงเคราะห์ล่วงหน้า ${baht(adv)} บาท</p>
+  <p style="text-indent:2em">เมื่อข้าพเจ้าถึงแก่กรรม ขอให้จ่ายเงินสงเคราะห์แก่บุคคลตามลำดับต่อไปนี้ โดยผู้มีลำดับก่อนมีสิทธิก่อน หากผู้มีลำดับก่อนถึงแก่กรรมหรือไม่อาจรับเงินได้ ให้จ่ายแก่ผู้มีลำดับถัดไป (ข้อบังคับ ข้อ 22)</p>
+  <table style="width:100%;border-collapse:collapse" border="1" cellpadding="4"><tr><th style="width:60px">ลำดับ</th><th>ชื่อ-สกุล ผู้รับเงินสงเคราะห์</th><th style="width:150px">ความสัมพันธ์</th><th style="width:140px">โทรศัพท์</th></tr>
+  ${rows.map((b,i)=>`<tr><td style="text-align:center">${b?b.priority:i+1}</td><td>${b?esc(b.full_name):'&nbsp;'}</td><td>${b?esc(b.relation):''}</td><td>${b?esc(b.phone):''}</td></tr>`).join('')}</table>
+  <p style="text-indent:2em;font-size:13px">ข้าพเจ้ายินยอมให้สมาคมฯ เก็บ ใช้ และเปิดเผยข้อมูลส่วนบุคคลข้างต้นเท่าที่จำเป็นเพื่อการรับสมัคร การจัดทำทะเบียนสมาชิก การรายงานต่อนายทะเบียนตามกฎหมาย และการจ่ายเงินสงเคราะห์</p>
+  <div style="display:flex;gap:10px">${sig('ผู้สมัคร')}${sig('พยาน')}${sig('พยาน')}</div>
+  <div style="border-top:1px solid #999;margin-top:22px;padding-top:6px;font-size:13px"><b>สำหรับเจ้าหน้าที่</b> ตรวจสอบหลักฐานแล้ว ☐ สำเนาบัตรประชาชน ☐ สำเนาทะเบียนบ้าน ☐ ชำระเงินแล้ว ใบเสร็จเลขที่ ....................
+  <br>ที่ประชุมคณะกรรมการ ครั้งที่ ......../........ วันที่ .................................... ☐ อนุมัติ ☐ ไม่อนุมัติ เป็นสมาชิกตั้งแต่วันที่ ${line(m.join_date?longDate(m.join_date):'',140)}
+  <div style="display:flex;gap:10px">${sig('เจ้าหน้าที่ผู้รับสมัคร')}${sig('นายกสมาคม / ผู้ได้รับมอบหมาย')}</div></div></div>`);
 }
 
 /* ===== รายงานส่งนายทะเบียน ===== */
