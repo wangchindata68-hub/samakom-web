@@ -27,6 +27,7 @@ label{display:flex;flex-direction:column;gap:4px;font-size:13px;color:var(--mute
 table{width:100%;border-collapse:collapse}th,td{padding:7px 8px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}
 th{font-size:13px;color:var(--muted);font-weight:600;background:#fafbf9;position:sticky;top:0}
 td.n,th.n{text-align:right;font-variant-numeric:tabular-nums}
+tfoot th{position:static;background:#f0f3ef;color:var(--ink)}
 .tag{display:inline-block;padding:1px 8px;border-radius:99px;font-size:12px;background:var(--pri2);color:var(--pri)}
 .tag.w{background:var(--warnbg);color:var(--warn)}.tag.b{background:var(--badbg);color:var(--bad)}.tag.g{background:#eef0ee;color:var(--muted)}
 .muted{color:var(--muted)}.err{color:var(--bad);margin-top:8px}.ok{color:var(--pri);margin-top:8px}
@@ -57,11 +58,14 @@ const sb=supabase.createClient(SUPABASE_URL,SUPABASE_KEY);
 const ROLE_TH={admin:'ผู้ดูแลระบบ',cashier:'คนรับเงิน',approver:'คนอนุมัติ',board:'กรรมการ (ดูอย่างเดียว)'};
 const STATUS_TH={pending:'รออนุมัติ',active:'ปกติ',warning:'ถูกเตือน',deceased:'เสียชีวิต',resigned:'ลาออก',terminated:'จำหน่ายออก'};
 const CH_TH={cash:'เงินสด',transfer:'โอน',coop_deduct:'หักบัญชีสหกรณ์'};
-const KIND_TH={topup:'เงินล่วงหน้า',bill:'ชำระตามใบแจ้ง',annual_fee:'ค่าบำรุงรายปี',entry_fee:'ค่าสมัคร'};
+const KIND_TH={topup:'เงินล่วงหน้า',bill:'ชำระตามใบแจ้งยอด',annual_fee:'ค่าบำรุงรายปี',entry_fee:'ค่าสมัคร'};
 const TABS=[
  {k:'members',l:'ทะเบียนสมาชิก',roles:['admin','cashier','approver','board']},
  {k:'receive',l:'รับเงิน',roles:['admin','cashier']},
  {k:'receipts',l:'ใบเสร็จ',roles:['admin','cashier','approver','board']},
+ {k:'deaths',l:'ศพและปิดงวด',roles:['admin','cashier','approver','board']},
+ {k:'recon',l:'กระทบยอด',roles:['admin','cashier','approver','board']},
+ {k:'reports',l:'รายงาน',roles:['admin','cashier','approver','board']},
  {k:'rules',l:'กติกา',roles:['admin','cashier','approver','board']},
  {k:'users',l:'ผู้ใช้งานและสิทธิ์',roles:['admin']},
  {k:'audit',l:'ประวัติการแก้ไข',roles:['admin','approver','board']},
@@ -120,6 +124,7 @@ async function start(){
   if(error||!p||!p.active){await sb.auth.signOut();return renderLogin(p&&!p.active?'บัญชีนี้ถูกปิดใช้งาน':'บัญชีนี้ยังไม่ได้รับสิทธิ์ใช้งาน ติดต่อผู้ดูแลระบบ');}
   ME=p;const g=await sb.from('member_groups').select('code,branch_code,name').order('code');
   GROUPS=(g.data||[]).sort((a,b)=>Number(a.code)-Number(b.code));
+  const br=await sb.from('branches').select('code,name').order('code');BRANCHES=br.data||[];
   if(!TABS.find(t=>t.k===TAB&&t.roles.includes(ME.role)))TAB='members';
   shell();
 }
@@ -131,7 +136,7 @@ function shell(){
   document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>{TAB=b.dataset.t;shell()});
   $('#lo').onclick=async()=>{await sb.auth.signOut();ME=null;renderLogin()};
   $('#pw').onclick=changePw;
-  ({members:pageMembers,receive:pageReceive,receipts:pageReceipts,rules:pageRules,users:pageUsers,audit:pageAudit})[TAB]();
+  ({members:pageMembers,receive:pageReceive,receipts:pageReceipts,deaths:pageDeaths,recon:pageRecon,reports:pageReports,rules:pageRules,users:pageUsers,audit:pageAudit})[TAB]();
 }
 function changePw(){
   openDlg(`<h2>เปลี่ยนรหัสผ่าน</h2><form id="cf"><label>รหัสผ่านใหม่ (อย่างน้อย 8 ตัว)<input id="np" type="password" minlength="8" required></label><br>
@@ -214,9 +219,11 @@ async function pageReceive(){
   <label>ผู้นำส่งเงิน<input id="rp" placeholder="เช่น ผู้ประสานงานกลุ่ม"></label>
   <label style="max-width:180px">ช่องทาง<select id="rc">${Object.entries(CH_TH).map(([k,v])=>`<option value="${k}">${v}</option>`).join('')}</select></label>
   <label style="max-width:200px">เลขอ้างอิง (โอน/หักบัญชี)<input id="rr"></label></div>
-  <div class="row" style="margin-top:10px"><label style="max-width:200px">ประเภทเงิน<select id="rk">${['topup','annual_fee','entry_fee'].map(k=>`<option value="${k}">${KIND_TH[k]}</option>`).join('')}</select></label>
+  <div class="row" style="margin-top:10px"><label style="max-width:200px">ประเภทเงิน<select id="rk">${['topup','bill','annual_fee','entry_fee'].map(k=>`<option value="${k}">${KIND_TH[k]}</option>`).join('')}</select></label>
   <label style="max-width:180px">ใส่ยอดเท่ากันทุกคน<input id="ra" type="number" min="0" step="0.01"></label><button id="rfill">ใส่ให้ทุกคน</button><button id="rclr">ล้างยอด</button></div>
-  <div id="rlist" style="margin-top:12px"><p class="muted">เลือกกลุ่มเพื่อแสดงรายชื่อ</p></div></div>`;
+  <p class="muted" style="margin:6px 0 0">"ชำระตามใบแจ้งยอด" จะตัดยอดค้างงวดเก่าสุดก่อน ส่วนที่เกินเป็นเงินล่วงหน้าให้อัตโนมัติ</p>
+  <div id="rlist" style="margin-top:12px"><p class="muted">เลือกกลุ่มเพื่อแสดงรายชื่อ</p></div></div>${importCard()}`;
+  bindImport();
   $('#rg').onchange=()=>{RCV.g=$('#rg').value;loadRcv()};
   $('#rfill').onclick=()=>{document.querySelectorAll('#rlist input.amt').forEach(i=>i.value=$('#ra').value);sumRcv()};
   $('#rclr').onclick=()=>{document.querySelectorAll('#rlist input.amt').forEach(i=>i.value='');sumRcv()};
@@ -224,11 +231,11 @@ async function pageReceive(){
 }
 async function loadRcv(){
   if(!RCV.g){$('#rlist').innerHTML='';return}
-  const {data,error}=await sb.from('v_member_balance').select('id,reg_no,prefix,first_name,last_name,status,advance_now').eq('group_code',RCV.g).in('status',['active','warning','pending']).order('reg_no');
+  const {data,error}=await sb.from('v_member_balance').select('id,reg_no,prefix,first_name,last_name,status,advance_now,notice_due').eq('group_code',RCV.g).in('status',['active','warning','pending']).order('reg_no');
   if(error){$('#rlist').innerHTML=`<p class="err">${esc(error.message)}</p>`;return}
   RCV.rows=data;
-  $('#rlist').innerHTML=`<div class="scroll"><table><thead><tr><th>เลขทะเบียน</th><th>ชื่อ-สกุล</th><th class="n">ล่วงหน้าคงเหลือ</th><th class="n" style="width:150px">จำนวนรับ (บาท)</th></tr></thead><tbody>
-  ${data.map((m,i)=>`<tr><td>${esc(m.reg_no)}</td><td>${esc(nameOf(m))}</td><td class="n">${baht(m.advance_now)}</td><td class="n"><input class="amt" data-i="${i}" type="number" min="0" step="0.01" style="width:120px;text-align:right"></td></tr>`).join('')}
+  $('#rlist').innerHTML=`<div class="scroll"><table><thead><tr><th>เลขทะเบียน</th><th>ชื่อ-สกุล</th><th class="n">ล่วงหน้าคงเหลือ</th><th class="n">ใบแจ้งยอดค้าง</th><th class="n" style="width:150px">จำนวนรับ (บาท)</th></tr></thead><tbody>
+  ${data.map((m,i)=>`<tr><td>${esc(m.reg_no)}</td><td>${esc(nameOf(m))}</td><td class="n">${baht(m.advance_now)}</td><td class="n">${+m.notice_due?baht(m.notice_due):''}</td><td class="n"><input class="amt" data-i="${i}" type="number" min="0" step="0.01" style="width:120px;text-align:right"></td></tr>`).join('')}
   </tbody></table></div><div class="row" style="margin-top:12px;justify-content:space-between"><b id="rsum">รวม 0 ราย 0.00 บาท</b>
   <span><label style="display:inline-flex">หมายเหตุ<input id="rn"></label> <button class="pri" id="rsave">ออกใบเสร็จ</button></span></div><div id="rmsg"></div>`;
   document.querySelectorAll('#rlist input.amt').forEach(i=>i.oninput=sumRcv);
@@ -304,13 +311,285 @@ async function pageRules(){
       if(error){$('#vx').textContent=error.message;return}closeDlg();pageRules();};});
 }
 
+/* ===== ตัวช่วยทั่วไป ===== */
+const todayISO=()=>{const d=new Date(Date.now()+7*3600e3);return d.toISOString().slice(0,10)};
+const lastDay=ym=>{const[y,m]=ym.split('-').map(Number);return ym+'-'+String(new Date(y,m,0).getDate()).padStart(2,'0')};
+const ymTh=ym=>new Date(ym+'-15').toLocaleDateString('th-TH',{month:'long',year:'numeric'});
+function monthList(){const out=[];const d=new Date(todayISO()+'T00:00:00');d.setDate(1);d.setMonth(d.getMonth()+1);
+  for(let i=0;i<25;i++){out.push(d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0'));d.setMonth(d.getMonth()-1);}return out;}
+const monthOpts=sel=>monthList().map(m=>`<option value="${m}" ${m===sel?'selected':''}>${ymTh(m)}</option>`).join('');
+const curYm=()=>todayISO().slice(0,7);
+const n0=n=>Number(n||0).toLocaleString('th-TH');
+let BRANCHES=[];
+const brName=c=>(BRANCHES.find(b=>b.code===c)||{}).name||c||'';
+const branchOpts=sel=>'<option value="">ทุกสาขา</option>'+BRANCHES.map(b=>`<option value="${b.code}" ${b.code===sel?'selected':''}>${esc(b.name)}</option>`).join('');
+async function fetchAll(build){const rows=[];for(let i=0;;i+=1000){const {data,error}=await build().range(i,i+999);if(error)throw error;rows.push(...data);if(data.length<1000)break;}return rows;}
+async function ruleNow(key,date){const {data}=await sb.rpc('rule_at',{p_key:key,p_date:date||todayISO()});return data;}
+/* ตาราง + คัดลอกไป Excel + CSV */
+function tbl(id,head,rows,foot){return `<div class="row" style="margin:6px 0"><button data-copy="${id}">คัดลอกไปวาง Excel</button><button data-csv="${id}">ดาวน์โหลด CSV</button><span class="muted" id="${id}_m"></span></div>
+ <div class="scroll"><table id="${id}"><thead><tr>${head.map(h=>`<th class="${h[1]?'n':''}">${esc(h[0])}</th>`).join('')}</tr></thead><tbody>
+ ${rows.length?rows.map(r=>`<tr>${r.map((c,i)=>`<td class="${head[i]&&head[i][1]?'n':''}">${c??''}</td>`).join('')}</tr>`).join(''):`<tr><td colspan="${head.length}" class="muted">ไม่มีรายการ</td></tr>`}</tbody>
+ ${foot?`<tfoot><tr>${foot.map((c,i)=>`<th class="${head[i]&&head[i][1]?'n':''}">${c??''}</th>`).join('')}</tr></tfoot>`:''}</table></div>`;}
+function tableText(id,sep){const t=document.getElementById(id);return [...t.querySelectorAll('tr')].map(tr=>[...tr.children].map(td=>{const x=td.querySelector('input');const v=(x?x.value:td.innerText).replace(/\s+/g,' ').trim();
+  return sep===','?`"${v.replace(/"/g,'""')}"`:v;}).join(sep)).join('\n');}
+document.addEventListener('click',async e=>{const c=e.target.closest('[data-copy]'),v=e.target.closest('[data-csv]');
+  if(c){const id=c.dataset.copy;try{await navigator.clipboard.writeText(tableText(id,'\t'));document.getElementById(id+'_m').textContent='คัดลอกแล้ว วางใน Excel ได้เลย'}catch(_){document.getElementById(id+'_m').textContent='คัดลอกไม่ได้ ใช้ดาวน์โหลด CSV แทน'}}
+  if(v){const id=v.dataset.csv;const a=document.createElement('a');a.href=URL.createObjectURL(new Blob(['﻿'+tableText(id,',')],{type:'text/csv'}));a.download=id+'.csv';a.click();}});
+const METHOD_TH={deduct:'ตัดจากเงินล่วงหน้าทันที',notice:'ออกใบแจ้งยอดให้ชำระภายในกำหนด'};
+const NBASE_TH={excl:'สมาชิกที่ยังมีชีวิต ณ วันปิดงวด',all:'รวมผู้เสียชีวิตในงวดด้วย'};
+const CYC_TH={draft:'<span class="tag w">รออนุมัติ</span>',approved:'<span class="tag">อนุมัติแล้ว</span>',void:'<span class="tag g">ยกเลิก</span>'};
+
+/* ===== ศพและปิดงวด ===== */
+let DTH={ym:''};
+async function pageDeaths(){
+  if(!DTH.ym){const d=new Date(todayISO()+'T00:00:00');d.setDate(1);d.setMonth(d.getMonth()-1);DTH.ym=d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0');}
+  const canRec=can('admin','approver','cashier'),canClose=can('admin','approver');
+  $('#main').innerHTML=`${canRec?`<div class="card"><h2>บันทึกการเสียชีวิต</h2>
+   <div class="row"><label>ค้นหาสมาชิก (เลขทะเบียน หรือ ชื่อ/สกุล)<input id="dq" placeholder="พิมพ์แล้วรอสักครู่"></label></div><div id="dres" style="margin-top:8px"></div>
+   <form id="dform" class="hidden" style="margin-top:10px"><div class="notice" id="dsel"></div><div class="row">
+    <label style="max-width:190px">วันที่เสียชีวิต<input type="date" id="dd" required max="${todayISO()}"></label>
+    <label>ผู้รับเงินสงเคราะห์ (ตามลำดับสิทธิ ข้อ 22)<input id="db"></label><label style="max-width:180px">ความสัมพันธ์<input id="dr" placeholder="เช่น คู่สมรส บุตร"></label></div>
+    <div class="row" style="margin-top:8px"><label>หมายเหตุ<input id="dn"></label><button class="pri">บันทึก</button></div><div id="dmsg"></div></form></div>`:''}
+  <div class="card"><h2>ปิดงวด</h2><p class="muted">ระบบคำนวณจากกติกาที่มีผล ณ วันปิดงวด (ดูหรือเปลี่ยนได้ที่หน้า "กติกา" โดยอ้างเลขมติ) ผู้บันทึกปิดงวดกับผู้อนุมัติต้องเป็นคนละคน</p>
+   <div class="row"><label style="max-width:220px">งวด<select id="cym">${monthOpts(DTH.ym)}</select></label><button id="cprev">คำนวณ (ยังไม่บันทึก)</button></div><div id="cout" style="margin-top:12px"></div></div>
+  <div class="card"><h2>งวดที่บันทึกแล้ว</h2><div id="clist"><p class="muted">กำลังโหลด...</p></div></div>
+  <div class="card"><h2>รายการศพที่บันทึก</h2><div id="dlist"><p class="muted">กำลังโหลด...</p></div></div>`;
+  if(canRec){let t,sel=null;
+    $('#dq').oninput=()=>{clearTimeout(t);t=setTimeout(async()=>{const s=$('#dq').value.trim().replace(/[,()]/g,' ');if(s.length<2){$('#dres').innerHTML='';return}
+      let q=sb.from('members').select('id,reg_no,prefix,first_name,last_name,group_code,status').limit(20);
+      q=/^\d+$/.test(s)?q.eq('reg_no',s):q.or(`first_name.ilike.%${s}%,last_name.ilike.%${s}%`);
+      const {data}=await q;$('#dres').innerHTML=(data||[]).length?`<table>${data.map((m,i)=>`<tr><td>กลุ่ม ${esc(m.group_code)}</td><td>${esc(m.reg_no)}</td><td>${esc(nameOf(m))}</td><td>${STATUS_TH[m.status]}</td><td><button type="button" data-i="${i}">เลือก</button></td></tr>`).join('')}</table>`:'<p class="muted">ไม่พบ</p>';
+      $('#dres').querySelectorAll('button[data-i]').forEach(b=>b.onclick=()=>{sel=data[+b.dataset.i];$('#dsel').textContent=`${nameOf(sel)} · กลุ่ม ${sel.group_code} · เลขทะเบียน ${sel.reg_no}`;$('#dform').classList.remove('hidden');$('#dres').innerHTML='';});},350)};
+    $('#dform').onsubmit=async e=>{e.preventDefault();if(!sel)return;
+      const {error}=await sb.from('deaths').insert({member_id:sel.id,death_date:$('#dd').value,beneficiary_name:$('#db').value.trim()||null,beneficiary_relation:$('#dr').value.trim()||null,note:$('#dn').value.trim()||null});
+      $('#dmsg').innerHTML=error?`<p class="err">${esc(/duplicate|unique/.test(error.message)?'สมาชิกรายนี้บันทึกการเสียชีวิตไว้แล้ว':error.message)}</p>`:'<p class="ok">บันทึกแล้ว</p>';
+      if(!error){$('#dform').reset();$('#dform').classList.add('hidden');$('#dq').value='';sel=null;loadDeaths();}};}
+  $('#cym').onchange=()=>{DTH.ym=$('#cym').value;$('#cout').innerHTML=''};
+  $('#cprev').onclick=previewCycle;
+  loadCycles();loadDeaths();
+}
+async function loadDeaths(){
+  const [{data,error},{data:ob}]=await Promise.all([sb.from('deaths').select('id,death_date,case_no,case_year,beneficiary_name,beneficiary_relation,eligible,ineligible_reason,note,members(reg_no,prefix,first_name,last_name,group_code),cycle_deaths(cycles(ym,status))').order('death_date',{ascending:false}).limit(300),
+    sb.from('opening_balances').select('as_of').order('as_of',{ascending:false}).limit(1)]);
+  if(error){$('#dlist').innerHTML=`<p class="err">${esc(error.message)}</p>`;return}
+  const cut=ob&&ob[0]?ob[0].as_of:null;
+  $('#dlist').innerHTML=`<p class="muted">ศพที่เสียชีวิตก่อนหรือตรงกับวันยอดยกมา (${thDate(cut)}) ถือว่าดำเนินการในระบบเดิมแล้ว จะไม่เข้างวดในระบบนี้</p>`+tbl('deathtab',[['เลขศพ'],['วันที่เสียชีวิต'],['กลุ่ม'],['เลขทะเบียน'],['ชื่อ-สกุล'],['ผู้รับเงิน'],['สถานะ'],['']],
+    data.map(d=>{const c=(d.cycle_deaths||[]).map(x=>x.cycles).find(x=>x&&x.status!=='void');
+      const st=c?`เข้างวด ${ymTh(c.ym)} ${CYC_TH[c.status]}${d.eligible===false?' <span class="tag b" title="'+esc(d.ineligible_reason)+'">ไม่มีสิทธิ์</span>':''}`:cut&&d.death_date<=cut?'<span class="tag g">ระบบเดิม</span>':'<span class="tag w">รอปิดงวด</span>';
+      return [`${d.case_no}/${Number(d.case_year)+543}`,thDate(d.death_date),esc(d.members.group_code),esc(d.members.reg_no),esc(nameOf(d.members)),esc([d.beneficiary_name,d.beneficiary_relation&&'('+d.beneficiary_relation+')'].filter(Boolean).join(' ')),st,
+        !c&&can('admin','approver')?`<button class="bad" data-del="${d.id}">ลบ</button>`:''];}));
+  $('#dlist').querySelectorAll('button[data-del]').forEach(b=>b.onclick=async()=>{if(!confirm('ลบรายการศพนี้ (บันทึกผิด)?'))return;
+    const {error}=await sb.from('deaths').delete().eq('id',b.dataset.del);if(error)alert(error.message);loadDeaths();});
+}
+function paramsBox(j){return `<div class="kpi" style="margin-bottom:10px">
+  <div><span class="muted">ช่วงงวด</span><b style="font-size:15px">${thDate(j.start)} ถึง ${thDate(j.close)}</b></div>
+  <div><span class="muted">เงินสงเคราะห์ต่อศพ</span><b>${baht(j.rate_per_death)} บาท</b></div>
+  <div><span class="muted">ค่าจัดการสมาคม</span><b>${j.admin_pct}%</b></div>
+  <div><span class="muted">วิธีเรียกเก็บ</span><b style="font-size:15px">${METHOD_TH[j.collect_method]||j.collect_method}</b>${j.collect_method==='notice'?`<span class="muted">ครบกำหนด ${thDate(j.due)}</span>`:''}</div>
+  <div><span class="muted">ผู้ร่วมจ่าย</span><b style="font-size:15px">${NBASE_TH[j.n_base]||j.n_base}</b><span class="muted">ระยะรอคอย ${j.waiting_days} วัน</span></div></div>`;}
+function deathRows(list){return list.map(d=>[`${d.case_no}/${Number(d.case_year)+543}`,esc(d.reg_no),esc(d.name),thDate(d.death_date),d.eligible?baht(d.due):'',d.eligible?baht(d.got):'',d.eligible?baht(d.admin):'',d.eligible?baht(d.heir1):'',d.eligible?baht(d.left):'',
+  d.eligible?'':`<span class="tag b">${esc(d.reason)}</span>`]);}
+const DEATH_HEAD=[['เลขศพ'],['เลขทะเบียน'],['ผู้เสียชีวิต'],['วันที่'],['เรียกเก็บ',1],['เก็บได้',1],['ค่าจัดการสมาคม',1],['จ่ายทายาทงวด 1',1],['ค้างเก็บ (งวด 2)',1],['หมายเหตุ']];
+async function previewCycle(){
+  const ym=$('#cym').value;$('#cout').innerHTML='<p class="muted">กำลังคำนวณจากสมาชิกทั้งหมด...</p>';
+  const {data:pv,error}=await sb.rpc('cycle_preview',{p_ym:ym});
+  if(error){$('#cout').innerHTML=`<p class="err">${esc(error.message)}</p>`;return}
+  const j=pv.params,T=pv.totals;
+  $('#cout').innerHTML=`${pv.warnings.map(w=>`<div class="notice">${esc(w)}</div>`).join('')}${paramsBox(j)}
+   <div class="kpi"><div><span class="muted">ศพที่มีสิทธิ์ในงวด</span><b>${pv.k}</b></div><div><span class="muted">สมาชิกร่วมจ่าย</span><b>${n0(pv.n)}</b></div>
+   <div><span class="muted">เรียกเก็บรวม</span><b>${baht(T.due)}</b></div><div><span class="muted">${j.collect_method==='deduct'?'ตัดจากเงินล่วงหน้าได้':'เก็บได้ทันที'}</span><b>${baht(T.got)}</b></div>
+   <div><span class="muted">หลังหัก ต่ำกว่าเกณฑ์ ${baht(j.low_balance_warn)}</span><b>${n0(pv.low)} ราย</b><span class="muted">ติดลบ ${n0(pv.negative)} ราย</span></div></div>
+   <h3>รายศพ</h3>${tbl('prevtab',DEATH_HEAD,deathRows(pv.deaths),['','รวม','','',baht(T.due),baht(T.got),baht(T.admin),baht(T.heir1),baht(T.left),''])}
+   ${can('admin','approver')&&!pv.warnings.length?`<div class="row" style="margin-top:12px"><button class="pri" id="cclose">บันทึกปิดงวด ${ymTh(ym)} (ส่งให้อีกคนอนุมัติ)</button></div>`:''}<div id="cmsg"></div>`;
+  if($('#cclose'))$('#cclose').onclick=async()=>{if(!confirm(`บันทึกปิดงวด ${ymTh(ym)}: ${pv.k} ศพ เรียกเก็บ ${baht(T.due)} บาท ?`))return;$('#cclose').disabled=true;
+    const {error}=await sb.rpc('close_cycle',{p_ym:ym});
+    $('#cmsg').innerHTML=error?`<p class="err">${esc(error.message)}</p>`:'<p class="ok">บันทึกแล้ว รอผู้อนุมัติ (ต้องเป็นคนละคนกับผู้บันทึก) ยอดจะหักจากสมาชิกเมื่ออนุมัติ</p>';
+    if(error)$('#cclose').disabled=false;else{loadCycles();loadDeaths();}};
+}
+async function loadCycles(){
+  const {data,error}=await sb.from('cycles').select('id,ym,start_date,close_date,collect_method,due_date,totals,rules_snapshot,status,created_by,created_at,approved_by,approved_at').order('ym',{ascending:false}).limit(60);
+  if(error){$('#clist').innerHTML=`<p class="err">${esc(error.message)}</p>`;return}
+  const who=id=>id===ME.user_id?'คุณ':'ผู้ใช้อื่น';
+  $('#clist').innerHTML=tbl('cyctab',[['งวด'],['วิธีเรียกเก็บ'],['ศพ',1],['ผู้ร่วมจ่าย',1],['เรียกเก็บ',1],['เก็บได้',1],['สถานะ'],['ผู้บันทึก / ผู้อนุมัติ'],['']],
+    data.map(c=>[ymTh(c.ym),METHOD_TH[c.collect_method]+(c.due_date?' (ครบ '+thDate(c.due_date)+')':''),n0(c.totals&&c.totals.k),n0(c.totals&&c.totals.n),baht(c.totals&&c.totals.sum&&c.totals.sum.due),baht(c.totals&&c.totals.sum&&c.totals.sum.got),CYC_TH[c.status],
+      `${who(c.created_by)} ${thDT(c.created_at)}${c.approved_by?'<br>อนุมัติ: '+who(c.approved_by)+' '+thDT(c.approved_at):''}`,
+      `<button data-cv="${c.id}">ดู</button> ${c.status==='draft'&&can('admin','approver')&&c.created_by!==ME.user_id?`<button class="pri" data-ca="${c.id}">อนุมัติ</button>`:''} ${c.status==='draft'&&can('admin','approver')?`<button class="bad" data-cx="${c.id}">ยกเลิกร่าง</button>`:''}`]));
+  $('#clist').querySelectorAll('[data-cv]').forEach(b=>b.onclick=()=>{const c=data.find(x=>x.id===b.dataset.cv);const T=c.totals.sum;
+    openDlg(`<h2>ปิดงวด ${ymTh(c.ym)} ${CYC_TH[c.status]}</h2>${paramsBox(c.rules_snapshot)}
+    ${tbl('cdtab',DEATH_HEAD,deathRows(c.totals.deaths||[]),['','รวม','','',baht(T.due),baht(T.got),baht(T.admin),baht(T.heir1),baht(T.left),''])}<div class="row" style="margin-top:12px"><button onclick="closeDlg()">ปิด</button></div>`);});
+  $('#clist').querySelectorAll('[data-ca]').forEach(b=>b.onclick=async()=>{const c=data.find(x=>x.id===b.dataset.ca);
+    if(!confirm(`อนุมัติปิดงวด ${ymTh(c.ym)}? เมื่ออนุมัติแล้วจะหักยอดสมาชิกและแก้ไขไม่ได้`))return;
+    const {error}=await sb.rpc('approve_cycle',{p_id:c.id});if(error)alert(error.message);loadCycles();loadDeaths();});
+  $('#clist').querySelectorAll('[data-cx]').forEach(b=>b.onclick=async()=>{if(!confirm('ยกเลิกร่างงวดนี้? (คำนวณและบันทึกใหม่ได้)'))return;
+    const {error}=await sb.rpc('void_cycle',{p_id:b.dataset.cx});if(error)alert(error.message);loadCycles();loadDeaths();});
+}
+
+/* ===== นำเข้าไฟล์หักบัญชีสหกรณ์ ===== */
+function importCard(){return `<div class="card"><h2>นำเข้าไฟล์หักบัญชีสหกรณ์</h2>
+  <p class="muted">วางข้อมูลจาก Excel หรือเลือกไฟล์ CSV บรรทัดละ 1 รายการ: <b>เลขทะเบียน, จำนวนเงิน, เลขอ้างอิง, วันที่ (ไม่บังคับ), กลุ่ม (ใส่เมื่อเลขทะเบียนซ้ำ)</b>
+  ระบบตัดยอดใบแจ้งยอดที่ค้างก่อน ส่วนที่เหลือเป็นเงินล่วงหน้า เลขอ้างอิงที่เคยนำเข้าแล้วจะถูกข้าม (กันรับเงินซ้ำ) 1 บรรทัด = ใบเสร็จ 1 ใบ</p>
+  <textarea id="imp" rows="6" style="width:100%" placeholder="1234, 300, COOP-2569-12-0001, 2569-12-05"></textarea>
+  <div class="row" style="margin-top:8px"><input type="file" id="impf" accept=".csv,.txt"><button id="impchk">ตรวจสอบ</button><button class="pri" id="impgo" disabled>นำเข้า</button></div><div id="impout" style="margin-top:10px"></div></div>`;}
+function normDate(s){s=(s||'').trim();if(!s)return '';let m=s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/),y,mo,d;
+  if(m){[,y,mo,d]=m}else if((m=s.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/))){[,d,mo,y]=m}else return null;
+  y=+y;if(y>2400)y-=543;return y+'-'+String(mo).padStart(2,'0')+'-'+String(d).padStart(2,'0');}
+let IMP=[];
+function bindImport(){
+  $('#impf').onchange=()=>{const f=$('#impf').files[0];if(!f)return;const r=new FileReader();r.onload=()=>{$('#imp').value=String(r.result).replace(/^﻿/,'')};r.readAsText(f,'utf-8');};
+  $('#impchk').onclick=async()=>{$('#impout').innerHTML='<p class="muted">กำลังตรวจสอบ...</p>';$('#impgo').disabled=true;
+    const lines=$('#imp').value.split(/\r?\n/).map(l=>l.trim()).filter(Boolean).map(l=>l.split(/\t|,/).map(x=>x.trim().replace(/^"|"$/g,'')));
+    const rows=lines.filter(c=>!/ทะเบียน|reg/i.test(c[0]||''));
+    const regs=[...new Set(rows.map(c=>c[0]).filter(Boolean))];const refs=[...new Set(rows.map(c=>c[2]).filter(Boolean))];
+    const mem=[],used=new Set();
+    for(let i=0;i<regs.length;i+=150){const {data}=await sb.from('members').select('id,reg_no,group_code,prefix,first_name,last_name,status').in('reg_no',regs.slice(i,i+150));mem.push(...(data||[]));}
+    for(let i=0;i<refs.length;i+=150){const {data}=await sb.from('receipt_batches').select('ref').eq('channel','coop_deduct').is('reverses',null).in('ref',refs.slice(i,i+150));(data||[]).forEach(x=>used.add(x.ref));}
+    const seen=new Set();
+    IMP=rows.map(c=>{const [reg,a,ref,dt,grp]=c;let why='',m=null;const amt=Number(String(a||'').replace(/,/g,''));const date=normDate(dt);
+      const cand=mem.filter(x=>x.reg_no===reg&&(!grp||x.group_code===grp));
+      if(!cand.length)why='ไม่พบเลขทะเบียน';else if(cand.length>1)why='เลขทะเบียนซ้ำ '+cand.length+' ราย ใส่กลุ่มในคอลัมน์ที่ 5';else m=cand[0];
+      if(!why&&!(amt>0))why='จำนวนเงินไม่ถูกต้อง';if(!why&&!ref)why='ไม่มีเลขอ้างอิง';if(!why&&used.has(ref))why='เคยนำเข้าแล้ว';if(!why&&seen.has(ref))why='เลขอ้างอิงซ้ำในไฟล์';
+      if(!why&&date===null)why='วันที่ไม่ถูกต้อง';if(!why&&date&&date>todayISO())why='วันที่เกินวันนี้';if(ref)seen.add(ref);
+      return {reg,m,amt,ref,date,why};});
+    const ok=IMP.filter(r=>!r.why);
+    $('#impout').innerHTML=`<p><b>นำเข้าได้ ${ok.length} รายการ รวม ${baht(ok.reduce((s,r)=>s+r.amt,0))} บาท</b> · ข้าม ${IMP.length-ok.length} รายการ</p>`+
+      tbl('imptab',[['เลขทะเบียน'],['ชื่อ-สกุล'],['กลุ่ม'],['จำนวน',1],['เลขอ้างอิง'],['วันที่'],['ผลตรวจ']],IMP.map(r=>[esc(r.reg),esc(r.m?nameOf(r.m):''),esc(r.m?r.m.group_code:''),r.amt>0?baht(r.amt):'',esc(r.ref),r.date?thDate(r.date):'วันนี้',r.why?`<span class="tag b">${esc(r.why)}</span>`:'<span class="tag">พร้อมนำเข้า</span>']));
+    $('#impgo').disabled=!ok.length;};
+  $('#impgo').onclick=async()=>{const ok=IMP.filter(r=>!r.why);if(!ok.length||!confirm(`นำเข้า ${ok.length} รายการ รวม ${baht(ok.reduce((s,r)=>s+r.amt,0))} บาท ?`))return;$('#impgo').disabled=true;
+    const {data,error}=await sb.rpc('import_coop',{p_rows:ok.map(r=>({member_id:r.m.id,amount:r.amt,ref:r.ref,date:r.date||''}))});
+    $('#impout').innerHTML=error?`<p class="err">${esc(error.message)}</p>`:`<p class="ok">นำเข้าแล้ว ${data.imported} ใบเสร็จ รวม ${baht(data.total)} บาท${data.skipped.length?' · ข้ามเลขอ้างอิงซ้ำ '+data.skipped.length+' รายการ':''} ดูได้ที่หน้า "ใบเสร็จ"</p>`;
+    if(!error){$('#imp').value='';IMP=[];}};
+}
+
+/* ===== กระทบยอดรายวัน ===== */
+let RCN={ym:''};
+async function pageRecon(){
+  RCN.ym=RCN.ym||curYm();
+  $('#main').innerHTML=`<div class="card"><h2>กระทบยอดรายวัน</h2><p class="muted">เทียบยอดที่ระบบรับเงินแต่ละวัน กับยอดเข้าบัญชีตามสมุดบัญชีสหกรณ์ เงินสดต้องนำฝากสหกรณ์ ถือเงินสดได้ไม่เกินวงเงินตามข้อ 47</p>
+  <div class="row"><label style="max-width:220px">เดือน<select id="rym">${monthOpts(RCN.ym)}</select></label></div><div id="rout" style="margin-top:12px"><p class="muted">กำลังโหลด...</p></div></div>`;
+  $('#rym').onchange=()=>{RCN.ym=$('#rym').value;loadRecon()};loadRecon();
+}
+async function loadRecon(){
+  const ym=RCN.ym,from=ym+'-01',to=lastDay(ym),td=todayISO(),edit=can('admin','cashier','approver');
+  const [{data:days,error},{data:rec},lim]=await Promise.all([sb.rpc('rpt_daily',{p_from:from,p_to:to}),sb.from('daily_recon').select('*').gte('recon_date',from).lte('recon_date',to),ruleNow('cash_limit',to)]);
+  if(error){$('#rout').innerHTML=`<p class="err">${esc(error.message)}</p>`;return}
+  const limit=Number(lim||5000),map=new Map();
+  (days||[]).forEach(d=>map.set(d.d,{d:d.d,cash:+d.cash,bank:+d.bank,n:d.receipts}));
+  (rec||[]).forEach(r=>{const x=map.get(r.recon_date)||{d:r.recon_date,cash:0,bank:0,n:0};x.book=r.book_amount;x.note=r.note;map.set(r.recon_date,x)});
+  const rows=[...map.values()].sort((a,b)=>a.d<b.d?-1:1);const T={cash:0,bank:0,book:0,has:0,over:0,diff:0};
+  const body=rows.map(x=>{const sys=x.cash+x.bank,book=x.book==null?null:Number(x.book),over=x.cash>limit,diff=book==null?null:book-sys;
+    T.cash+=x.cash;T.bank+=x.bank;if(book!=null){T.book+=book;T.has++;if(Math.abs(diff)>0.004)T.diff++}if(over)T.over++;
+    return [thDate(x.d),n0(x.n),baht(x.cash)+(over?` <span class="tag b">เกิน ${n0(limit)}</span>`:''),baht(x.bank),'<b>'+baht(sys)+'</b>',
+      edit?`<input type="number" step="0.01" data-book="${x.d}" value="${book==null?'':book}" style="width:130px;text-align:right">`:baht(book),
+      diff==null?'<span class="muted">ยังไม่กรอก</span>':Math.abs(diff)<0.005?'<span class="tag">ตรงกัน</span>':`<span style="color:var(--bad)">${baht(diff)}</span>`,
+      edit?`<input data-note="${x.d}" value="${esc(x.note||'')}" style="width:160px">`:esc(x.note||'')];});
+  $('#rout').innerHTML=`<div class="kpi"><div><span class="muted">รับเงินสดทั้งเดือน</span><b>${baht(T.cash)}</b></div><div><span class="muted">โอนและหักบัญชีสหกรณ์</span><b>${baht(T.bank)}</b></div>
+   <div><span class="muted">ระบบรับรวม</span><b>${baht(T.cash+T.bank)}</b></div><div><span class="muted">ยอดตามสมุด (${T.has} วันที่กรอก)</span><b>${baht(T.book)}</b><span class="muted">${T.diff?T.diff+' วันไม่ตรง':''}</span></div></div>
+   ${T.over?`<div class="notice" style="margin-top:10px">มี ${T.over} วันที่รับเงินสดเกิน ${n0(limit)} บาท ต้องนำฝากเข้าบัญชีสหกรณ์ (ข้อ 47)</div>`:''}
+   <p class="muted">ยอดรับรวมของแต่ละวันหักใบเสร็จที่ยกเลิกในวันนั้นแล้ว ถ้าไม่ตรงกับสมุด ให้ตรวจใบเสร็จของวันนั้น หรือเงินสดที่ยังไม่ได้นำฝาก</p>
+   ${tbl('recontab',[['วันที่'],['ใบเสร็จ',1],['เงินสด',1],['โอน/หักบัญชี',1],['ระบบรับรวม',1],['ยอดเข้าบัญชีตามสมุด',1],['ผลต่าง',1],['หมายเหตุ']],body)}
+   ${edit?`<div class="row" style="margin-top:8px"><label style="max-width:200px">เพิ่มวันที่ไม่มีการรับเงิน<input type="date" id="radd" min="${ym}-01" max="${to<td?to:td}"></label><button id="raddb">เพิ่ม</button></div>`:''}<div id="rmsg2"></div>`;
+  const save=async(d,patch)=>{const {error}=await sb.from('daily_recon').upsert({recon_date:d,...patch},{onConflict:'recon_date'});
+    $('#rmsg2').innerHTML=error?`<p class="err">${esc(error.message)}</p>`:'<p class="ok">บันทึกแล้ว</p>';if(!error)loadRecon();};
+  $('#rout').querySelectorAll('input[data-book]').forEach(i=>i.onchange=()=>save(i.dataset.book,{book_amount:i.value===''?null:Number(i.value)}));
+  $('#rout').querySelectorAll('input[data-note]').forEach(i=>i.onchange=()=>save(i.dataset.note,{note:i.value.trim()||null}));
+  if($('#raddb'))$('#raddb').onclick=()=>{const d=$('#radd').value;if(d)save(d,{book_amount:0});};
+}
+
+/* ===== รายงาน ===== */
+const REPORTS=[
+ ['r1','1. ทะเบียนคุมสมาชิกรายสาขา'],['r2','2. ปิดงวดรายศพ แยกบัญชีค่าจัดการ/กองทุนสงเคราะห์'],['r3','3. คุมยอดเงินสงเคราะห์ล่วงหน้า รายกลุ่ม'],
+ ['r7','4. เงินล่วงหน้าคงเหลือรายคน'],['r4','5. สมาชิกเงินล่วงหน้าต่ำกว่าเกณฑ์ / ค้างชำระ'],['r5','6. การจ่ายเงินสงเคราะห์ทายาท'],['r6','7. สรุปรับเงินรายกลุ่ม']];
+let RPT={r:'r1',ym:'',br:'',g:''};
+async function pageReports(){
+  RPT.ym=RPT.ym||curYm();
+  $('#main').innerHTML=`<div class="card"><h2>รายงาน</h2><div class="row">
+   <label style="min-width:300px">รายงาน<select id="rpt">${REPORTS.map(([k,l])=>`<option value="${k}" ${k===RPT.r?'selected':''}>${l}</option>`).join('')}</select></label>
+   <label style="max-width:200px">เดือน / งวด<select id="rpm">${monthOpts(RPT.ym)}</select></label>
+   <label style="max-width:160px">สาขา<select id="rpb">${branchOpts(RPT.br)}</select></label>
+   <label style="max-width:150px" id="rpgw">กลุ่ม<select id="rpg">${groupOpts(RPT.g)}</select></label>
+   <button class="pri" id="rpgo">แสดง</button></div>
+   <div class="notice" style="margin-top:10px">ยอดเงินในระบบเป็นยอดทดลองจาก Google Sheet (ณ 30 พ.ย. 69) จนกว่าจะนำเข้ายอดยกมาหลังปิดบัญชี 31 ธ.ค. 69</div>
+   <div id="rpout" style="margin-top:8px"></div></div>`;
+  const sync=()=>{RPT={r:$('#rpt').value,ym:$('#rpm').value,br:$('#rpb').value,g:$('#rpg').value};$('#rpgw').style.display=['r7','r4'].includes(RPT.r)?'':'none';};
+  ['#rpt','#rpm','#rpb','#rpg'].forEach(s=>$(s).onchange=()=>{sync();renderReport()});$('#rpgo').onclick=()=>{sync();renderReport()};sync();renderReport();
+}
+async function renderReport(){
+  const {r,ym,br,g}=RPT,from=ym+'-01',to=lastDay(ym),out=$('#rpout');out.innerHTML='<p class="muted">กำลังโหลด...</p>';
+  try{
+  if(r==='r1'){const {data,error}=await sb.rpc('rpt_register',{p_ym:ym});if(error)throw error;const L=data.filter(x=>!br||x.branch_code===br);const F=[0,0,0,0,0,0,0];
+    out.innerHTML=`<h3>ทะเบียนคุมสมาชิก เดือน ${ymTh(ym)}</h3><p class="muted">ข้อมูลนำเข้าจาก Sheet ไม่มีวันที่เข้าเป็นสมาชิกและวันที่พ้นสภาพ จึงนับสมาชิกที่พ้นสภาพแล้วเป็นยอดสะสม สมาชิกใหม่และผู้พ้นสภาพที่บันทึกในระบบต่อจากนี้จะมีวันที่</p>`+
+     tbl('r1tab',[['สาขา'],['ยกมาต้นเดือน',1],['เข้าใหม่',1],['เสียชีวิต',1],['พ้นสภาพ',1],['คงเหลือสิ้นเดือน',1],['รออนุมัติ',1],['พ้นสภาพ/เสียชีวิต (สะสมจากข้อมูลเดิม)',1]],
+      L.map(x=>{const v=[x.open_n,x.new_n,x.death_n,x.left_n,x.close_n,x.pending_n,x.out_n];v.forEach((y,i)=>F[i]+=Number(y));return [esc(x.branch_name),...v.map(n0)]}),['รวม',...F.map(n0)]);}
+  if(r==='r2'||r==='r5'){const {data:cs,error}=await sb.from('cycles').select('*').eq('ym',ym).neq('status','void').limit(1);if(error)throw error;let c=cs[0],list,sim=false,j;
+    if(c){list=(c.totals.deaths||[]).filter(d=>d.eligible);j=c.rules_snapshot}else{const {data:pv,error:e2}=await sb.rpc('cycle_preview',{p_ym:ym});if(e2)throw e2;list=pv.deaths.filter(d=>d.eligible);j=pv.params;sim=true}
+    const grpBr=code=>(GROUPS.find(x=>x.code===code)||{}).branch_code;list=list.filter(d=>!br||grpBr(d.group_code)===br);
+    const head=`<p class="muted">${sim?'<b style="color:var(--warn)">งวดนี้ยังไม่บันทึกปิดงวด ตัวเลขเป็นผลคำนวณล่วงหน้า</b>':'จากข้อมูลที่บันทึกปิดงวด '+CYC_TH[c.status]}
+      · ${baht(j.rate_per_death)} บาท/ศพ · ค่าจัดการ ${j.admin_pct}% · ${METHOD_TH[j.collect_method]}</p>`;
+    if(r==='r2'){const T={due:0,got:0,admin:0,heir1:0,left:0};list.forEach(d=>{for(const k in T)T[k]+=Number(d[k])});
+      out.innerHTML=`<h3>ปิดงวดรายศพ งวด ${ymTh(ym)}</h3>${head}`+tbl('r2tab',[['เลขศพ'],['เลขทะเบียน'],['ผู้เสียชีวิต'],['กลุ่ม'],['วันที่'],['เรียกเก็บ',1],['เก็บได้',1],['บัญชีค่าจัดการสมาคม',1],['กองทุนสงเคราะห์ จ่ายงวด 1',1],['ค้างเก็บ (งวด 2)',1]],
+        list.map(d=>[`${d.case_no}/${Number(d.case_year)+543}`,esc(d.reg_no),esc(d.name),esc(d.group_code),thDate(d.death_date),baht(d.due),baht(d.got),baht(d.admin),baht(d.heir1),baht(d.left)]),
+        ['','รวม '+list.length+' ศพ','','','',baht(T.due),baht(T.got),baht(T.admin),baht(T.heir1),baht(T.left)]);}
+    else{let pays=[],collected=null;
+      if(c){const ids=list.map(d=>d.death_id);if(ids.length){const {data:p}=await sb.from('payouts').select('*').in('death_id',ids);pays=p||[];}
+        if(c.collect_method==='notice'){const lines=await fetchAll(()=>sb.from('receipt_lines').select('amount').eq('cycle_id',c.id).eq('kind','bill'));collected=lines.reduce((s,l)=>s+Number(l.amount),0);}}
+      const k=(c?c.totals.k:list.length)||1,pct=Number(j.admin_pct);
+      const rows=list.map(d=>{let got=Number(d.got),note='';if(collected!=null){got=Math.floor(collected/k*100)/100;note=' (เก็บได้ถึงวันนี้)'}
+        const adm=Math.round(got*pct)/100,h1=Math.round((got-adm)*100)/100,left=Number(d.due)-got,h2=Math.round(left*(100-pct))/100;
+        const p1=pays.find(p=>p.death_id===d.death_id&&p.installment===1),p2=pays.find(p=>p.death_id===d.death_id&&p.installment===2);
+        const st=(p,inst,gross,adm2,net,due)=>p&&p.paid_date?`<span class="tag">จ่ายแล้ว ${thDate(p.paid_date)}</span>`:c&&c.status==='approved'&&can('admin','approver')&&net>0?`<button data-pay='${esc(JSON.stringify({death_id:d.death_id,installment:inst,gross,admin_fee:adm2,net,due_date:due,name:d.beneficiary_name||'',rel:d.beneficiary_relation||'',who:d.name}))}'>บันทึกจ่าย</button>`:'<span class="muted">รอ</span>';
+        return [esc(d.reg_no),esc(d.name),esc([d.beneficiary_name,d.beneficiary_relation&&'('+d.beneficiary_relation+')'].filter(Boolean).join(' '))||'<span class="muted">ยังไม่ระบุ</span>',
+          baht(h1)+note,thDate(d.pay1),st(p1,1,got,adm,h1,d.pay1),baht(h2),thDate(d.pay2),st(p2,2,left,Math.round(left*pct)/100,h2,d.pay2)];});
+      out.innerHTML=`<h3>การจ่ายเงินสงเคราะห์ทายาท งวด ${ymTh(ym)}</h3>${head}<p class="muted">ผู้รับเงินตามลำดับสิทธิ ข้อ 22 · งวด 2 = ยอดที่ยังเก็บไม่ได้ หักค่าจัดการแล้ว (ประมาณ)</p>`+
+        tbl('r5tab',[['เลขทะเบียน'],['ผู้เสียชีวิต'],['ผู้รับเงิน'],['งวด 1 (สุทธิ)',1],['กำหนดจ่าย'],['สถานะงวด 1'],['งวด 2 (ประมาณ)',1],['กำหนดจ่าย'],['สถานะงวด 2']],rows);
+      out.querySelectorAll('button[data-pay]').forEach(b=>b.onclick=()=>payoutDialog(JSON.parse(b.dataset.pay)));}}
+  if(r==='r3'){const {data:G,error:e2}=await sb.rpc('rpt_advance',{p_date:to});if(e2)throw e2;const L=G.filter(x=>!br||x.branch_code===br);const S={n:0,op:0,tp:0,dd:0,pos:0,neg:0,low:0};
+    L.forEach(x=>{S.n+=+x.n;S.op+=+x.opening;S.tp+=+x.topup;S.dd+=+x.deducted;S.pos+=+x.pos;S.neg+=+x.neg;S.low+=+x.low_n});const ctl=S.op+S.tp-S.dd,ind=S.pos+S.neg,ok=Math.abs(ctl-ind)<0.005;
+    out.innerHTML=`<h3>คุมยอดเงินสงเคราะห์ล่วงหน้า ณ ${thDate(to)}</h3><div class="kpi"><div><span class="muted">ยอดยกมา</span><b>${baht(S.op)}</b></div><div><span class="muted">+ รับเติมล่วงหน้า</span><b>${baht(S.tp)}</b></div>
+     <div><span class="muted">− หักปิดงวด</span><b>${baht(S.dd)}</b></div><div><span class="muted">= ยอดคุม</span><b>${baht(ctl)}</b></div><div><span class="muted">รวมรายบุคคล</span><b>${baht(ind)}</b>${ok?'<span class="tag">ตรงกัน</span>':'<span class="tag b">ไม่ตรง</span>'}</div></div>`+
+     tbl('r3tab',[['กลุ่ม'],['สาขา'],['สมาชิก',1],['ยกมา',1],['เติมเงิน',1],['หักปิดงวด',1],['คงเหลือ (บวก)',1],['ติดลบ',1],['สุทธิ',1],['ต่ำกว่าเกณฑ์ (ราย)',1]],
+      L.map(x=>['กลุ่ม '+esc(x.group_code),esc(brName(x.branch_code)),n0(x.n),baht(x.opening),baht(x.topup),baht(x.deducted),baht(x.pos),baht(x.neg),baht(x.net),n0(x.low_n)]),
+      ['รวม','',n0(S.n),baht(S.op),baht(S.tp),baht(S.dd),baht(S.pos),baht(S.neg),baht(ind),n0(S.low)]);}
+  if(r==='r7'){const rows=await fetchAll(()=>{let q=sb.rpc('member_balance_at',{p_date:to}).select('group_code,branch_code,reg_no,prefix,first_name,last_name,status,opening_advance,topup,deducted,advance_now,notice_due,arrears_carried');
+      if(br)q=q.eq('branch_code',br);if(g)q=q.eq('group_code',g);return q.order('group_code').order('reg_no');});
+    rows.sort((a,b)=>Number(a.group_code)-Number(b.group_code)||String(a.reg_no).localeCompare(String(b.reg_no),undefined,{numeric:true}));
+    const S={op:0,tp:0,dd:0,bal:0,nd:0,ar:0};rows.forEach(x=>{S.op+=+x.opening_advance||0;S.tp+=+x.topup;S.dd+=+x.deducted;S.bal+=+x.advance_now;S.nd+=+x.notice_due;S.ar+=+x.arrears_carried||0});
+    out.innerHTML=`<h3>เงินล่วงหน้าคงเหลือรายคน ณ ${thDate(to)}${g?' กลุ่ม '+esc(g):''}${br?' สาขา'+esc(brName(br)):''}</h3>`+
+     tbl('r7tab',[['กลุ่ม'],['เลขทะเบียน'],['ชื่อ-สกุล'],['สถานะ'],['ยกมา',1],['เติมเงิน',1],['หักปิดงวด',1],['คงเหลือ',1],['ใบแจ้งยอดค้าง',1],['ค้างยกมา (Sheet)',1]],
+      rows.map(x=>[esc(x.group_code),esc(x.reg_no),esc(nameOf(x)),STATUS_TH[x.status],baht(x.opening_advance),baht(x.topup),baht(x.deducted),'<b>'+baht(x.advance_now)+'</b>',+x.notice_due?baht(x.notice_due):'',baht(x.arrears_carried)]),
+      ['','รวม '+n0(rows.length)+' ราย','','',baht(S.op),baht(S.tp),baht(S.dd),baht(S.bal),baht(S.nd),baht(S.ar)]);}
+  if(r==='r4'){const td=todayISO(),warn=Number(await ruleNow('low_balance_warn',td)),days=await ruleNow('terminate_notice_days',td);
+    const rows=await fetchAll(()=>{let q=sb.rpc('member_balance_at',{p_date:td}).select('group_code,branch_code,reg_no,prefix,first_name,last_name,advance_now,notice_overdue,notice_due').in('status',['active','warning']).or(`advance_now.lt.${warn},notice_overdue.gt.0`);
+      if(br)q=q.eq('branch_code',br);if(g)q=q.eq('group_code',g);return q.order('group_code').order('reg_no');});
+    rows.sort((a,b)=>Number(a.group_code)-Number(b.group_code)||String(a.reg_no).localeCompare(String(b.reg_no),undefined,{numeric:true}));let need=0;
+    out.innerHTML=`<h3>สมาชิกที่ต้องแจ้งเตือน ณ ${thDate(td)}</h3><p class="muted">เกณฑ์เงินล่วงหน้า ${n0(warn)} บาท · ค้างเกินกำหนดหลังหนังสือเตือน ${days} วัน เสนอกรรมการพิจารณาได้ (ข้อ 15) ระบบไม่ตัดสมาชิกออกเอง</p>`+
+     tbl('r4tab',[['กลุ่ม'],['เลขทะเบียน'],['ชื่อ-สกุล'],['เงินล่วงหน้า',1],['ใบแจ้งยอดเกินกำหนด',1],['ควรเติมให้ถึงเกณฑ์',1]],
+      rows.map(x=>{const n=Math.max(0,warn-Number(x.advance_now))+Number(x.notice_overdue);need+=n;return [esc(x.group_code),esc(x.reg_no),esc(nameOf(x)),baht(x.advance_now),+x.notice_overdue?baht(x.notice_overdue):'',baht(n)]}),
+      ['','รวม '+n0(rows.length)+' ราย','','','',baht(need)]);}
+  if(r==='r6'){const {data,error}=await sb.rpc('rpt_receipts',{p_from:from,p_to:to});if(error)throw error;const L=data.filter(x=>!br||x.branch_code===br);const S={rc:0,bill:0,top:0,fee:0,cash:0,bank:0,tot:0};
+    L.forEach(x=>{S.rc+=+x.receipts;S.bill+=+x.bill;S.top+=+x.topup;S.fee+=+x.fee;S.cash+=+x.cash;S.bank+=+x.bank;S.tot+=+x.total});
+    out.innerHTML=`<h3>สรุปรับเงินรายกลุ่ม เดือน ${ymTh(ym)}</h3><p class="muted">ไม่รวมใบเสร็จที่ถูกยกเลิก</p>`+
+     tbl('r6tab',[['กลุ่ม'],['สาขา'],['ใบเสร็จ',1],['ชำระใบแจ้งยอด',1],['เติมล่วงหน้า',1],['ค่าบำรุง/สมัคร',1],['เงินสด',1],['โอน/หักบัญชี',1],['รวม',1]],
+      L.map(x=>['กลุ่ม '+esc(x.group_code),esc(brName(x.branch_code)),n0(x.receipts),baht(x.bill),baht(x.topup),baht(x.fee),baht(x.cash),baht(x.bank),baht(x.total)]),
+      ['รวม','',n0(S.rc),baht(S.bill),baht(S.top),baht(S.fee),baht(S.cash),baht(S.bank),baht(S.tot)]);}
+  }catch(e){out.innerHTML=`<p class="err">${esc(e.message||e)}</p>`}
+}
+function payoutDialog(p){
+  openDlg(`<h2>บันทึกจ่ายเงินสงเคราะห์ งวด ${p.installment}</h2><p class="muted">ผู้เสียชีวิต ${esc(p.who)} · ยอดเก็บได้ ${baht(p.gross)} หักค่าจัดการ ${baht(p.admin_fee)} · <b>สุทธิ ${baht(p.net)} บาท</b></p>
+  <form id="pf"><div class="row"><label>ผู้รับเงิน<input id="pn" required value="${esc(p.name)}"></label><label style="max-width:180px">ความสัมพันธ์<input id="pr" value="${esc(p.rel)}"></label>
+  <label style="max-width:180px">วันที่จ่าย<input type="date" id="pd" required value="${todayISO()}" max="${todayISO()}"></label></div>
+  <div class="row" style="margin-top:12px"><button class="pri">บันทึก</button><button type="button" onclick="closeDlg()">ยกเลิก</button></div><div class="err" id="px"></div></form>`);
+  $('#pf').onsubmit=async e=>{e.preventDefault();
+    const {error}=await sb.from('payouts').insert({death_id:p.death_id,installment:p.installment,gross:p.gross,admin_fee:p.admin_fee,net:p.net,due_date:p.due_date,paid_date:$('#pd').value,beneficiary_name:$('#pn').value.trim(),relation:$('#pr').value.trim()||null});
+    if(error){$('#px').textContent=/unique|duplicate/.test(error.message)?'งวดนี้บันทึกจ่ายไปแล้ว':error.message;return}closeDlg();renderReport();};
+}
+
 /* ===== ผู้ใช้งานและสิทธิ์ ===== */
 async function pageUsers(){
   $('#main').innerHTML=`<div class="card"><h2>ผู้ใช้งานและสิทธิ์</h2>
   <table style="margin-bottom:12px"><tr><th>บทบาท</th><th>ทำอะไรได้</th></tr>
   <tr><td>ผู้ดูแลระบบ</td><td>ทุกอย่าง รวมถึงเพิ่มผู้ใช้และกำหนดสิทธิ์</td></tr>
-  <tr><td>คนรับเงิน</td><td>รับเงินและออกใบเสร็จ ดูทะเบียน</td></tr>
-  <tr><td>คนอนุมัติ</td><td>แก้ไขทะเบียน ยกเลิกใบเสร็จ บันทึกมติกติกา ดูประวัติการแก้ไข</td></tr>
+  <tr><td>คนรับเงิน</td><td>รับเงิน ออกใบเสร็จ นำเข้าไฟล์หักบัญชีสหกรณ์ บันทึกการเสียชีวิต กรอกกระทบยอด ดูรายงาน</td></tr>
+  <tr><td>คนอนุมัติ</td><td>แก้ไขทะเบียน ยกเลิกใบเสร็จ บันทึกมติกติกา บันทึกและอนุมัติปิดงวด (อนุมัติงวดที่คนอื่นบันทึก) บันทึกจ่ายทายาท ดูประวัติการแก้ไข</td></tr>
   <tr><td>กรรมการ</td><td>ดูได้ทุกหน้า แก้ไขไม่ได้</td></tr></table>
   <button class="pri" id="uadd">เพิ่มผู้ใช้งาน</button><div id="ulist" style="margin-top:12px"><p class="muted">กำลังโหลด...</p></div></div>`;
   $('#uadd').onclick=()=>{openDlg(`<h2>เพิ่มผู้ใช้งาน</h2><form id="uf"><div class="row"><label>ชื่อ-สกุล<input id="un" required></label>
