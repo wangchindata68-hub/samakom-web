@@ -348,20 +348,51 @@ async function pageDeaths(){
   <div class="card"><h2>ปิดงวด</h2><p class="muted">ระบบคำนวณจากกติกาที่มีผล ณ วันปิดงวด (ดูหรือเปลี่ยนได้ที่หน้า "กติกา" โดยอ้างเลขมติ) ผู้บันทึกปิดงวดกับผู้อนุมัติต้องเป็นคนละคน</p>
    <div class="row"><label style="max-width:220px">งวด<select id="cym">${monthOpts(DTH.ym)}</select></label><button id="cprev">คำนวณ (ยังไม่บันทึก)</button></div><div id="cout" style="margin-top:12px"></div></div>
   <div class="card"><h2>งวดที่บันทึกแล้ว</h2><div id="clist"><p class="muted">กำลังโหลด...</p></div></div>
-  <div class="card"><h2>รายการศพที่บันทึก</h2><div id="dlist"><p class="muted">กำลังโหลด...</p></div></div>`;
+  <div class="card"><h2>รายการศพที่บันทึก</h2><div id="dlist"><p class="muted">กำลังโหลด...</p></div></div>
+  <div class="card"><h2>ผู้เสียชีวิตจากข้อมูลเดิม (Google Sheet)</h2><p class="muted">สมาชิกที่สถานะ "เสียชีวิต" ในตารางข้อมูลเดิม แต่ยังไม่มีในรายการศพของระบบ ข้อมูลเดิมไม่มีวันที่เสียชีวิตและเลขศพ ระบบจึงประมาณช่วงที่เสียชีวิตจากเดือนสุดท้ายที่ยังถูกหักเงิน กด "บันทึกเป็นศพ" เพื่อใส่วันที่จริงและผู้รับเงิน (ถ้าวันที่ก่อนวันยอดยกมา จะถือว่าจ่ายในระบบเดิมแล้ว ไม่เรียกเก็บซ้ำ)</p><div id="dlegacy"><p class="muted">กำลังโหลด...</p></div></div>`;
   if(canRec){let t,sel=null;
     $('#dq').oninput=()=>{clearTimeout(t);t=setTimeout(async()=>{const s=$('#dq').value.trim().replace(/[,()]/g,' ');if(s.length<2){$('#dres').innerHTML='';return}
       let q=sb.from('members').select('id,reg_no,prefix,first_name,last_name,group_code,status').limit(20);
       q=/^\d+$/.test(s)?q.eq('reg_no',s):q.or(`first_name.ilike.%${s}%,last_name.ilike.%${s}%`);
       const {data}=await q;$('#dres').innerHTML=(data||[]).length?`<table>${data.map((m,i)=>`<tr><td>กลุ่ม ${esc(m.group_code)}</td><td>${esc(m.reg_no)}</td><td>${esc(nameOf(m))}</td><td>${STATUS_TH[m.status]}</td><td><button type="button" data-i="${i}">เลือก</button></td></tr>`).join('')}</table>`:'<p class="muted">ไม่พบ</p>';
-      $('#dres').querySelectorAll('button[data-i]').forEach(b=>b.onclick=()=>{sel=data[+b.dataset.i];$('#dsel').textContent=`${nameOf(sel)} · กลุ่ม ${sel.group_code} · เลขทะเบียน ${sel.reg_no}`;$('#dform').classList.remove('hidden');$('#dres').innerHTML='';});},350)};
+      $('#dres').querySelectorAll('button[data-i]').forEach(b=>b.onclick=()=>pick(data[+b.dataset.i]));},350)};
+    const pick=(m,hint)=>{sel=m;$('#dsel').textContent=`${nameOf(sel)} · กลุ่ม ${sel.group_code} · เลขทะเบียน ${sel.reg_no}${hint?' · '+hint:''}`;$('#dform').classList.remove('hidden');$('#dres').innerHTML='';$('#dform').scrollIntoView({behavior:'smooth',block:'center'});$('#dd').focus();};
+    DTH.pick=pick;
     $('#dform').onsubmit=async e=>{e.preventDefault();if(!sel)return;
       const {error}=await sb.from('deaths').insert({member_id:sel.id,death_date:$('#dd').value,beneficiary_name:$('#db').value.trim()||null,beneficiary_relation:$('#dr').value.trim()||null,note:$('#dn').value.trim()||null});
       $('#dmsg').innerHTML=error?`<p class="err">${esc(/duplicate|unique/.test(error.message)?'สมาชิกรายนี้บันทึกการเสียชีวิตไว้แล้ว':error.message)}</p>`:'<p class="ok">บันทึกแล้ว</p>';
-      if(!error){$('#dform').reset();$('#dform').classList.add('hidden');$('#dq').value='';sel=null;loadDeaths();}};}
+      if(!error){$('#dform').reset();$('#dform').classList.add('hidden');$('#dq').value='';sel=null;loadDeaths();loadLegacyDeaths();}};}
   $('#cym').onchange=()=>{DTH.ym=$('#cym').value;$('#cout').innerHTML=''};
   $('#cprev').onclick=previewCycle;
-  loadCycles();loadDeaths();
+  loadCycles();loadDeaths();loadLegacyDeaths();
+}
+/* ผู้เสียชีวิตจากข้อมูลเดิม: ประมาณช่วงเสียชีวิตจากเดือนสุดท้ายที่มียอดหักใน Sheet */
+const LEG_BASE='2025-12';
+const grpBranch=c=>(GROUPS.find(x=>x.code===c)||{}).branch_code;
+const ymAdd=(ym,k)=>{const [y,m]=ym.split('-').map(Number),t=y*12+m-1+k;return Math.floor(t/12)+'-'+String(t%12+1).padStart(2,'0');};
+const ymDiff=(a,b)=>{const [y1,m1]=a.split('-').map(Number),[y2,m2]=b.split('-').map(Number);return (y1-y2)*12+m1-m2;};
+const ymShort=ym=>new Date(ym+'-15').toLocaleDateString('th-TH',{month:'short',year:'2-digit'});
+const hdrCases=h=>{const x=/(\d+)\s*-\s*(\d+)/.exec(h||'');return x?`ศพที่ ${x[1]}–${x[2]}`:'';};
+async function legacyDeceased(br,g){
+  const rows=await fetchAll(()=>{let q=sb.from('members').select('id,reg_no,prefix,first_name,last_name,group_code,status,source_ref,deaths(id),opening_balances(as_of,legacy_monthly,headers:raw->headers)').eq('status','deceased');
+    if(br)q=q.in('group_code',GROUPS.filter(x=>x.branch_code===br).map(x=>x.code));if(g)q=q.eq('group_code',g);return q.order('group_code').order('reg_no');});
+  return rows.filter(m=>!(Array.isArray(m.deaths)?m.deaths.length:m.deaths)).map(m=>{m.branch_code=grpBranch(m.group_code);
+    const ob=(m.opening_balances||[]).sort((a,b)=>a.as_of<b.as_of?1:-1)[0]||{},lm=ob.legacy_monthly||{},H=ob.headers||[];
+    const paid=Object.keys(lm).filter(k=>Number(lm[k])>0).sort(),last=paid[paid.length-1];
+    let lastTxt,est;
+    if(!last){lastTxt='<span class="muted">ไม่มียอดหักในตาราง</span>';est=`ก่อน ${ymShort(LEG_BASE)}`;}
+    else{const i=ymDiff(last,LEG_BASE),c=hdrCases(H[i]),nx=ymAdd(last,1),cn=hdrCases(H[i+1]);
+      lastTxt=`${ymShort(last)}${c?' ('+c+')':''}`;est=i+1<H.length?`ประมาณ ${ymShort(nx)}${cn?' ('+cn+')':''}`:`หลัง ${ymShort(last)}`;}
+    return {...m,last:last||'',lastTxt,est};}).sort((a,b)=>Number(a.group_code)-Number(b.group_code)||String(a.reg_no).localeCompare(String(b.reg_no),undefined,{numeric:true}));
+}
+async function loadLegacyDeaths(){
+  const el=$('#dlegacy');if(!el)return;
+  try{const L=await legacyDeceased();const canRec=can('admin','approver','cashier');
+    el.innerHTML=L.length?`<p>ยังไม่ได้บันทึกเป็นศพ <b>${n0(L.length)}</b> ราย</p>`+tbl('legtab',[['กลุ่ม'],['สาขา'],['เลขทะเบียน'],['ชื่อ-สกุล'],['ถูกหักเงินเดือนสุดท้าย'],['ช่วงที่น่าจะเสียชีวิต'],['']],
+      L.map((m,i)=>[esc(m.group_code),esc(brName(m.branch_code)),esc(m.reg_no),esc(nameOf(m)),m.lastTxt,esc(m.est),canRec?`<button data-leg="${i}">บันทึกเป็นศพ</button>`:'']))
+      :'<p class="ok">บันทึกครบทุกรายแล้ว</p>';
+    el.querySelectorAll('button[data-leg]').forEach(b=>b.onclick=()=>{const m=L[+b.dataset.leg];if(DTH.pick)DTH.pick(m,'ข้อมูลเดิม: '+m.est.replace(/<[^>]+>/g,''));});
+  }catch(e){el.innerHTML=`<p class="err">${esc(e.message||e)}</p>`;}
 }
 async function loadDeaths(){
   const [{data,error},{data:ob}]=await Promise.all([sb.from('deaths').select('id,death_date,case_no,case_year,beneficiary_name,beneficiary_relation,eligible,ineligible_reason,note,members(reg_no,prefix,first_name,last_name,group_code),cycle_deaths(cycles(ym,status))').order('death_date',{ascending:false}).limit(300),
@@ -493,7 +524,7 @@ async function loadRecon(){
 /* ===== รายงาน ===== */
 const REPORTS=[
  ['r1','1. ทะเบียนคุมสมาชิกรายสาขา'],['r2','2. ปิดงวดรายศพ แยกบัญชีค่าจัดการ/กองทุนสงเคราะห์'],['r3','3. คุมยอดเงินสงเคราะห์ล่วงหน้า รายกลุ่ม'],
- ['r7','4. เงินล่วงหน้าคงเหลือรายคน'],['r4','5. สมาชิกเงินล่วงหน้าต่ำกว่าเกณฑ์ / ค้างชำระ'],['r5','6. การจ่ายเงินสงเคราะห์ทายาท'],['r6','7. สรุปรับเงินรายกลุ่ม'],
+ ['r7','4. เงินล่วงหน้าคงเหลือรายคน'],['r4','5. สมาชิกเงินล่วงหน้าต่ำกว่าเกณฑ์ / ค้างชำระ'],['r5','6. การจ่ายเงินสงเคราะห์ทายาท'],['r6','7. สรุปรับเงินรายกลุ่ม'],['r11','8. รายชื่อผู้เสียชีวิต (ศพที่บันทึก + ข้อมูลเดิมจาก Sheet)'],
  ['r8','ส่งนายทะเบียน: ทะเบียนส่วนที่เปลี่ยนแปลงรายไตรมาส (มาตรา 36)'],['r10','ส่งนายทะเบียน: เงินสดในมือและเงินฝาก ณ 30 มิ.ย. (มาตรา 37)'],['r9','ความครบถ้วนของข้อมูลทะเบียน']];
 let RPT={r:'r1',ym:'',br:'',g:''};
 async function pageReports(){
@@ -506,13 +537,21 @@ async function pageReports(){
    <button class="pri" id="rpgo">แสดง</button></div>
    <div class="notice" style="margin-top:10px">ยอดเงินในระบบเป็นยอดทดลองจาก Google Sheet (ณ 30 พ.ย. 69) จนกว่าจะนำเข้ายอดยกมาหลังปิดบัญชี 31 ธ.ค. 69</div>
    <div id="rpout" style="margin-top:8px"></div></div>`;
-  const sync=()=>{RPT={r:$('#rpt').value,ym:$('#rpm').value,br:$('#rpb').value,g:$('#rpg').value};$('#rpgw').style.display=['r7','r4','r8'].includes(RPT.r)?'':'none';};
+  const sync=()=>{RPT={r:$('#rpt').value,ym:$('#rpm').value,br:$('#rpb').value,g:$('#rpg').value};$('#rpgw').style.display=['r7','r4','r8','r11'].includes(RPT.r)?'':'none';};
   ['#rpt','#rpm','#rpb','#rpg'].forEach(s=>$(s).onchange=()=>{sync();renderReport()});$('#rpgo').onclick=()=>{sync();renderReport()};sync();renderReport();
 }
 async function renderReport(){
   const {r,ym,br,g}=RPT,from=ym+'-01',to=lastDay(ym),out=$('#rpout');out.innerHTML='<p class="muted">กำลังโหลด...</p>';
   try{
   if(['r8','r9','r10'].includes(r)){await reportRegistrar(r,ym,br,g,out);return;}
+  if(r==='r11'){const [{data:D,error},L]=await Promise.all([sb.from('deaths').select('death_date,case_no,case_year,beneficiary_name,beneficiary_relation,members(reg_no,prefix,first_name,last_name,group_code)').order('death_date'),legacyDeceased(br,g)]);
+    if(error)throw error;(D||[]).forEach(d=>{if(d.members)d.members.branch_code=grpBranch(d.members.group_code)});const R=(D||[]).filter(d=>d.members&&(!br||d.members.branch_code===br)&&(!g||d.members.group_code===g));
+    out.innerHTML=`<h3>รายชื่อผู้เสียชีวิต${g?' กลุ่ม '+esc(g):''}${br?' สาขา'+esc(brName(br)):''}</h3>
+     <div class="kpi"><div><span class="muted">บันทึกในระบบ (มีวันที่/เลขศพ)</span><b>${n0(R.length)}</b></div><div><span class="muted">จากข้อมูลเดิม ยังไม่มีวันที่</span><b>${n0(L.length)}</b></div><div><span class="muted">รวม</span><b>${n0(R.length+L.length)}</b></div></div>
+     <p class="muted">ข้อมูลเดิมใน Sheet ไม่มีวันที่เสียชีวิตและเลขศพ ช่วงที่แสดงประมาณจากเดือนสุดท้ายที่ยังถูกหักเงิน บันทึกวันที่จริงได้ที่หน้า "ศพและปิดงวด"</p>`+
+     tbl('r11tab',[['ที่มา'],['เลขศพ'],['วันที่เสียชีวิต'],['กลุ่ม'],['สาขา'],['เลขทะเบียน'],['ชื่อ-สกุล'],['ผู้รับเงิน / ถูกหักเงินเดือนสุดท้าย']],
+      [...R.map(d=>['ระบบ',`${d.case_no}/${Number(d.case_year)+543}`,thDate(d.death_date),esc(d.members.group_code),esc(brName(d.members.branch_code)),esc(d.members.reg_no),esc(nameOf(d.members)),esc([d.beneficiary_name,d.beneficiary_relation&&'('+d.beneficiary_relation+')'].filter(Boolean).join(' '))]),
+       ...L.map(m=>['<span class="tag w">ข้อมูลเดิม</span>','',esc(m.est),esc(m.group_code),esc(brName(m.branch_code)),esc(m.reg_no),esc(nameOf(m)),'หักถึง '+m.lastTxt])]);return;}
   if(r==='r1'){const {data,error}=await sb.rpc('rpt_register',{p_ym:ym});if(error)throw error;const L=data.filter(x=>!br||x.branch_code===br);const F=[0,0,0,0,0,0,0];
     out.innerHTML=`<h3>ทะเบียนคุมสมาชิก เดือน ${ymTh(ym)}</h3><p class="muted">ข้อมูลนำเข้าจาก Sheet ไม่มีวันที่เข้าเป็นสมาชิกและวันที่พ้นสภาพ จึงนับสมาชิกที่พ้นสภาพแล้วเป็นยอดสะสม สมาชิกใหม่และผู้พ้นสภาพที่บันทึกในระบบต่อจากนี้จะมีวันที่</p>`+
      tbl('r1tab',[['สาขา'],['ยกมาต้นเดือน',1],['เข้าใหม่',1],['เสียชีวิต',1],['พ้นสภาพ',1],['คงเหลือสิ้นเดือน',1],['รออนุมัติ',1],['พ้นสภาพ/เสียชีวิต (สะสมจากข้อมูลเดิม)',1]],
