@@ -1,0 +1,355 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ระบบสมาคมฌาปนกิจสงเคราะห์</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Sarabun:wght@400;600;700&display=swap" rel="stylesheet">
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
+<style>
+:root{--bg:#f5f6f4;--card:#fff;--ink:#1f2a24;--muted:#66706a;--line:#dfe3dd;--pri:#1f6f4a;--pri2:#e7f2ec;--warn:#9a6200;--warnbg:#fff4dc;--bad:#b42318;--badbg:#fdecea}
+*{box-sizing:border-box}body{margin:0;font-family:Sarabun,system-ui,sans-serif;background:var(--bg);color:var(--ink);font-size:15px}
+header{background:var(--pri);color:#fff;padding:10px 18px;display:flex;align-items:center;gap:14px;flex-wrap:wrap}
+header h1{font-size:17px;margin:0;font-weight:700}header .sp{flex:1}header button{background:transparent;color:#fff;border:1px solid #ffffff80}
+nav{display:flex;gap:4px;padding:8px 14px;background:#fff;border-bottom:1px solid var(--line);flex-wrap:wrap}
+nav button{background:transparent;border:none;padding:8px 12px;border-radius:8px;color:var(--muted);font-weight:600}
+nav button.on{background:var(--pri2);color:var(--pri)}
+main{max-width:1180px;margin:0 auto;padding:16px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px;margin-bottom:14px}
+h2{font-size:18px;margin:0 0 10px}h3{font-size:16px;margin:12px 0 8px}
+button{font:inherit;cursor:pointer;border-radius:8px;border:1px solid var(--line);background:#fff;padding:7px 12px}
+button.pri{background:var(--pri);border-color:var(--pri);color:#fff}button.bad{color:var(--bad);border-color:#f0b4ae}
+button:disabled{opacity:.5;cursor:default}
+input,select,textarea{font:inherit;padding:7px 9px;border:1px solid var(--line);border-radius:8px;background:#fff;min-width:0}
+label{display:flex;flex-direction:column;gap:4px;font-size:13px;color:var(--muted)}
+.row{display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end}.row>label{flex:1;min-width:150px}
+table{width:100%;border-collapse:collapse}th,td{padding:7px 8px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}
+th{font-size:13px;color:var(--muted);font-weight:600;background:#fafbf9;position:sticky;top:0}
+td.n,th.n{text-align:right;font-variant-numeric:tabular-nums}
+.tag{display:inline-block;padding:1px 8px;border-radius:99px;font-size:12px;background:var(--pri2);color:var(--pri)}
+.tag.w{background:var(--warnbg);color:var(--warn)}.tag.b{background:var(--badbg);color:var(--bad)}.tag.g{background:#eef0ee;color:var(--muted)}
+.muted{color:var(--muted)}.err{color:var(--bad);margin-top:8px}.ok{color:var(--pri);margin-top:8px}
+.notice{background:var(--warnbg);color:var(--warn);border-radius:10px;padding:10px 12px;margin-bottom:12px;font-size:14px}
+.login{max-width:380px;margin:9vh auto}.login .card{padding:24px}.login h2{text-align:center}
+.scroll{max-height:62vh;overflow:auto;border:1px solid var(--line);border-radius:10px}
+.kpi{display:flex;gap:12px;flex-wrap:wrap}.kpi div{flex:1;min-width:150px;background:#fafbf9;border:1px solid var(--line);border-radius:10px;padding:10px}
+.kpi b{display:block;font-size:20px}
+dialog{border:none;border-radius:14px;padding:0;max-width:760px;width:94vw}dialog .card{margin:0;border:none}
+dialog::backdrop{background:#0006}
+.hidden{display:none!important}
+#receiptPrint{display:none}
+@media print{body *{visibility:hidden}#receiptPrint,#receiptPrint *{visibility:visible}#receiptPrint{display:block;position:absolute;left:0;top:0;width:100%;padding:10mm;font-size:13px}#receiptPrint table td,#receiptPrint table th{border-bottom:1px solid #999;padding:3px 5px}}
+</style>
+</head>
+<body>
+<div id="app"></div>
+<div id="receiptPrint"></div>
+<dialog id="dlg"><div class="card" id="dlgBody"></div></dialog>
+<script>
+/* ===== ตั้งค่า (คีย์สาธารณะ ปลอดภัยเพราะข้อมูลป้องกันด้วยล็อกอินและ RLS) ===== */
+const SUPABASE_URL='https://dvnydqplmwuigcbxzmpi.supabase.co';
+const SUPABASE_KEY='sb_publishable_rUoKl_Js9IkzMYpugSh5zQ_J2b9ub1x';
+const ORG_NAME='สมาคมฌาปนกิจสงเคราะห์สมาชิกสหกรณ์';
+const DOMAIN='samakom.local';
+const sb=supabase.createClient(SUPABASE_URL,SUPABASE_KEY);
+
+const ROLE_TH={admin:'ผู้ดูแลระบบ',cashier:'คนรับเงิน',approver:'คนอนุมัติ',board:'กรรมการ (ดูอย่างเดียว)'};
+const STATUS_TH={pending:'รออนุมัติ',active:'ปกติ',warning:'ถูกเตือน',deceased:'เสียชีวิต',resigned:'ลาออก',terminated:'จำหน่ายออก'};
+const CH_TH={cash:'เงินสด',transfer:'โอน',coop_deduct:'หักบัญชีสหกรณ์'};
+const KIND_TH={topup:'เงินล่วงหน้า',bill:'ชำระตามใบแจ้ง',annual_fee:'ค่าบำรุงรายปี',entry_fee:'ค่าสมัคร'};
+const TABS=[
+ {k:'members',l:'ทะเบียนสมาชิก',roles:['admin','cashier','approver','board']},
+ {k:'receive',l:'รับเงิน',roles:['admin','cashier']},
+ {k:'receipts',l:'ใบเสร็จ',roles:['admin','cashier','approver','board']},
+ {k:'rules',l:'กติกา',roles:['admin','cashier','approver','board']},
+ {k:'users',l:'ผู้ใช้งานและสิทธิ์',roles:['admin']},
+ {k:'audit',l:'ประวัติการแก้ไข',roles:['admin','approver','board']},
+];
+let ME=null,TAB='members',GROUPS=[];
+const $=s=>document.querySelector(s);
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const baht=n=>n==null||n===''?'':Number(n).toLocaleString('th-TH',{minimumFractionDigits:2,maximumFractionDigits:2});
+const thDate=s=>s?new Date(s).toLocaleDateString('th-TH',{year:'numeric',month:'short',day:'numeric'}):'';
+const thDT=s=>s?new Date(s).toLocaleString('th-TH',{dateStyle:'medium',timeStyle:'short'}):'';
+const can=(...r)=>ME&&r.includes(ME.role);
+const nameOf=m=>`${m.prefix||''}${m.first_name||''} ${m.last_name||''}`.trim();
+function openDlg(html){$('#dlgBody').innerHTML=html;$('#dlg').showModal();}
+function closeDlg(){$('#dlg').close();}
+async function fn(body){
+  const {data:{session}}=await sb.auth.getSession();
+  const r=await fetch(SUPABASE_URL+'/functions/v1/admin-users',{method:'POST',headers:{'Content-Type':'application/json',apikey:SUPABASE_KEY,...(session?{Authorization:'Bearer '+session.access_token}:{})},body:JSON.stringify(body)});
+  const j=await r.json().catch(()=>({error:'เชื่อมต่อไม่ได้'}));if(!r.ok||j.error)throw new Error(j.error||('HTTP '+r.status));return j;
+}
+function bahtText(n){n=Math.round(Math.abs(n)*100);const d=['ศูนย์','หนึ่ง','สอง','สาม','สี่','ห้า','หก','เจ็ด','แปด','เก้า'],u=['','สิบ','ร้อย','พัน','หมื่น','แสน'];
+ const rd=x=>{if(!x)return'';if(x>=1e6)return rd(Math.floor(x/1e6))+'ล้าน'+rd(x%1e6);const s=String(x).split('').reverse();let o='';
+  for(let i=s.length-1;i>=0;i--){const v=+s[i];if(!v)continue;if(i===0&&v===1&&s.length>1)o+='เอ็ด';else if(i===1&&v===2)o+='ยี่สิบ';else if(i===1&&v===1)o+='สิบ';else o+=d[v]+u[i];}return o};
+ const b=Math.floor(n/100),s=n%100;return (b?rd(b)+'บาท':'ศูนย์บาท')+(s?rd(s)+'สตางค์':'ถ้วน');}
+
+/* ===== ล็อกอิน ===== */
+function renderLogin(msg){
+  $('#app').innerHTML=`<div class="login"><div class="card"><h2>${ORG_NAME}</h2>
+  <p class="muted" style="text-align:center;margin-top:-4px">เข้าสู่ระบบสำหรับเจ้าหน้าที่</p>
+  <form id="lf"><label>ชื่อผู้ใช้<input id="lu" autocomplete="username" required></label><br>
+  <label>รหัสผ่าน<input id="lp" type="password" autocomplete="current-password" required></label><br>
+  <button class="pri" style="width:100%">เข้าสู่ระบบ</button><div class="err" id="le">${esc(msg||'')}</div></form>
+  <p style="text-align:center;margin:14px 0 0"><a href="#" id="boot" class="muted">ตั้งค่าผู้ดูแลระบบคนแรก</a></p></div></div>`;
+  $('#lf').onsubmit=async e=>{e.preventDefault();$('#le').textContent='กำลังเข้าสู่ระบบ...';
+    const u=$('#lu').value.trim();const email=u.includes('@')?u:`${u}@${DOMAIN}`;
+    const {error}=await sb.auth.signInWithPassword({email:email.toLowerCase(),password:$('#lp').value});
+    if(error){$('#le').textContent='ชื่อผู้ใช้หรือรหัสผ่านไม่ถูกต้อง';return}start();};
+  $('#boot').onclick=e=>{e.preventDefault();renderBootstrap()};
+}
+function renderBootstrap(){
+  $('#app').innerHTML=`<div class="login"><div class="card"><h2>ตั้งค่าผู้ดูแลระบบคนแรก</h2>
+  <p class="muted">ใช้ได้ครั้งเดียว ต้องมีรหัสตั้งระบบที่ได้รับจากผู้ติดตั้ง</p>
+  <form id="bf"><label>รหัสตั้งระบบ<input id="bc" required></label><br><label>ชื่อ-สกุล<input id="bn" required></label><br>
+  <label>ชื่อผู้ใช้ (ภาษาอังกฤษ)<input id="bu" required pattern="[A-Za-z0-9._-]+"></label><br>
+  <label>รหัสผ่าน (อย่างน้อย 8 ตัว)<input id="bp" type="password" minlength="8" required></label><br>
+  <button class="pri" style="width:100%">สร้างบัญชีผู้ดูแล</button><div class="err" id="be"></div></form>
+  <p style="text-align:center"><a href="#" id="back" class="muted">กลับไปหน้าเข้าสู่ระบบ</a></p></div></div>`;
+  $('#back').onclick=e=>{e.preventDefault();renderLogin()};
+  $('#bf').onsubmit=async e=>{e.preventDefault();$('#be').textContent='กำลังสร้าง...';
+    try{await fn({action:'bootstrap',code:$('#bc').value.trim(),full_name:$('#bn').value.trim(),username:$('#bu').value.trim(),password:$('#bp').value});
+      renderLogin('สร้างบัญชีผู้ดูแลแล้ว เข้าสู่ระบบได้เลย');}catch(err){$('#be').textContent=err.message}};
+}
+async function start(){
+  const {data:{session}}=await sb.auth.getSession();if(!session)return renderLogin();
+  const {data,error}=await sb.rpc('my_profile');
+  const p=data&&data[0];
+  if(error||!p||!p.active){await sb.auth.signOut();return renderLogin(p&&!p.active?'บัญชีนี้ถูกปิดใช้งาน':'บัญชีนี้ยังไม่ได้รับสิทธิ์ใช้งาน ติดต่อผู้ดูแลระบบ');}
+  ME=p;const g=await sb.from('member_groups').select('code,branch_code,name').order('code');
+  GROUPS=(g.data||[]).sort((a,b)=>Number(a.code)-Number(b.code));
+  if(!TABS.find(t=>t.k===TAB&&t.roles.includes(ME.role)))TAB='members';
+  shell();
+}
+function shell(){
+  $('#app').innerHTML=`<header><h1>${ORG_NAME}</h1><span class="sp"></span>
+  <span>${esc(ME.full_name)} · ${ROLE_TH[ME.role]}</span><button id="pw">เปลี่ยนรหัสผ่าน</button><button id="lo">ออกจากระบบ</button></header>
+  <nav>${TABS.filter(t=>t.roles.includes(ME.role)).map(t=>`<button data-t="${t.k}" class="${t.k===TAB?'on':''}">${t.l}</button>`).join('')}</nav>
+  <main id="main"></main>`;
+  document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>{TAB=b.dataset.t;shell()});
+  $('#lo').onclick=async()=>{await sb.auth.signOut();ME=null;renderLogin()};
+  $('#pw').onclick=changePw;
+  ({members:pageMembers,receive:pageReceive,receipts:pageReceipts,rules:pageRules,users:pageUsers,audit:pageAudit})[TAB]();
+}
+function changePw(){
+  openDlg(`<h2>เปลี่ยนรหัสผ่าน</h2><form id="cf"><label>รหัสผ่านใหม่ (อย่างน้อย 8 ตัว)<input id="np" type="password" minlength="8" required></label><br>
+  <div class="row"><button class="pri">บันทึก</button><button type="button" onclick="closeDlg()">ยกเลิก</button></div><div class="err" id="ce"></div></form>`);
+  $('#cf').onsubmit=async e=>{e.preventDefault();const {error}=await sb.auth.updateUser({password:$('#np').value});
+    if(error){$('#ce').textContent=error.message;return}closeDlg();alert('เปลี่ยนรหัสผ่านแล้ว');};
+}
+const groupOpts=(sel,all=true)=>(all?'<option value="">ทุกกลุ่ม</option>':'<option value="">เลือกกลุ่ม</option>')+GROUPS.map(g=>`<option value="${g.code}" ${g.code===sel?'selected':''}>กลุ่ม ${g.code}</option>`).join('');
+
+/* ===== ทะเบียนสมาชิก ===== */
+let MF={q:'',g:'',st:'',rev:false,page:0};
+async function pageMembers(){
+  $('#main').innerHTML=`<div class="notice">ยอดเงินในระบบตอนนี้เป็น <b>ยอดทดลอง</b> จาก Google Sheet (ณ 30 พ.ย. 69) จะแทนด้วยยอดยกมาที่ถูกต้องหลังปิดบัญชี 31 ธ.ค. 69</div>
+  <div class="card"><div id="kpi" class="kpi"></div></div>
+  <div class="card"><div class="row">
+   <label>ค้นหา (ชื่อ สกุล หรือเลขทะเบียน)<input id="mq" value="${esc(MF.q)}"></label>
+   <label style="max-width:160px">กลุ่ม<select id="mg">${groupOpts(MF.g)}</select></label>
+   <label style="max-width:170px">สถานะ<select id="ms"><option value="">ทุกสถานะ</option>${Object.entries(STATUS_TH).map(([k,v])=>`<option value="${k}" ${k===MF.st?'selected':''}>${v}</option>`).join('')}</select></label>
+   <label style="max-width:170px;flex-direction:row;align-items:center;gap:6px"><input type="checkbox" id="mr" ${MF.rev?'checked':''}> เฉพาะที่ต้องตรวจ</label>
+   <button id="mx">ส่งออก CSV</button></div>
+   <div id="mlist" style="margin-top:12px"></div></div>`;
+  const go=()=>{MF={q:$('#mq').value.trim(),g:$('#mg').value,st:$('#ms').value,rev:$('#mr').checked,page:0};loadMembers()};
+  let t;$('#mq').oninput=()=>{clearTimeout(t);t=setTimeout(go,350)};$('#mg').onchange=go;$('#ms').onchange=go;$('#mr').onchange=go;
+  $('#mx').onclick=exportMembers;
+  loadKpi();loadMembers();
+}
+function memberQuery(sel='*',opts){let q=sb.from('v_member_balance').select(sel,opts);
+  if(MF.g)q=q.eq('group_code',MF.g);if(MF.st)q=q.eq('status',MF.st);if(MF.rev)q=q.not('needs_review','is',null);
+  if(MF.q){const s=MF.q.replace(/[,()]/g,' ');q=/^\d+$/.test(s)?q.eq('reg_no',s):q.or(`first_name.ilike.%${s}%,last_name.ilike.%${s}%`);}
+  return q;}
+async function loadKpi(){
+  const [all,act]=await Promise.all([sb.from('members').select('*',{count:'exact',head:true}),sb.from('members').select('*',{count:'exact',head:true}).eq('status','active')]);
+  $('#kpi').innerHTML=`<div><span class="muted">สมาชิกทั้งหมด</span><b>${(all.count||0).toLocaleString()}</b></div>
+  <div><span class="muted">สถานะปกติ</span><b>${(act.count||0).toLocaleString()}</b></div>
+  <div><span class="muted">กลุ่ม</span><b>${GROUPS.length}</b></div>`;
+}
+async function loadMembers(){
+  const per=100;$('#mlist').innerHTML='<p class="muted">กำลังโหลด...</p>';
+  const {data,count,error}=await memberQuery('*',{count:'exact'}).order('group_code').order('reg_no').range(MF.page*per,MF.page*per+per-1);
+  if(error){$('#mlist').innerHTML=`<p class="err">${esc(error.message)}</p>`;return}
+  const pages=Math.ceil((count||0)/per);
+  $('#mlist').innerHTML=`<p class="muted">พบ ${(count||0).toLocaleString()} ราย</p><div class="scroll"><table><thead><tr><th>กลุ่ม</th><th>เลขทะเบียน</th><th>ชื่อ-สกุล</th><th>สถานะ</th><th class="n">ล่วงหน้าคงเหลือ</th><th class="n">ค้างยกมา</th><th></th></tr></thead><tbody>
+  ${data.map(m=>`<tr><td>${esc(m.group_code)}</td><td>${esc(m.reg_no)}</td><td>${esc(nameOf(m))} ${m.needs_review?'<span class="tag w" title="'+esc(m.needs_review)+'">ต้องตรวจ</span>':''}</td>
+   <td><span class="tag ${m.status==='active'?'':m.status==='deceased'?'g':'b'}">${STATUS_TH[m.status]}</span></td>
+   <td class="n">${baht(m.advance_now)}</td><td class="n">${baht(m.arrears_carried)}</td><td><button data-id="${m.id}">ดู</button></td></tr>`).join('')}
+  </tbody></table></div><div class="row" style="margin-top:8px">${MF.page>0?'<button id="pp">ก่อนหน้า</button>':''}<span class="muted">หน้า ${MF.page+1} / ${pages||1}</span>${MF.page<pages-1?'<button id="np2">ถัดไป</button>':''}</div>`;
+  $('#mlist').querySelectorAll('button[data-id]').forEach(b=>b.onclick=()=>memberDetail(b.dataset.id));
+  if($('#pp'))$('#pp').onclick=()=>{MF.page--;loadMembers()};if($('#np2'))$('#np2').onclick=()=>{MF.page++;loadMembers()};
+}
+async function exportMembers(){
+  const rows=[];for(let i=0;;i+=1000){const {data}=await memberQuery('group_code,reg_no,prefix,first_name,last_name,status,opening_advance,topup,deducted,advance_now,arrears_carried,annual_fee_2569,needs_review').order('group_code').order('reg_no').range(i,i+999);rows.push(...(data||[]));if(!data||data.length<1000)break;}
+  const h=['กลุ่ม','เลขทะเบียน','คำนำ','ชื่อ','สกุล','สถานะ','ล่วงหน้ายกมา','เติมเงิน','หักงวด','ล่วงหน้าคงเหลือ','ค้างยกมา','ค่าบำรุงปี69','ต้องตรวจ'];
+  const csv=[h,...rows.map(r=>[r.group_code,r.reg_no,r.prefix,r.first_name,r.last_name,STATUS_TH[r.status],r.opening_advance,r.topup,r.deducted,r.advance_now,r.arrears_carried,r.annual_fee_2569,r.needs_review])].map(r=>r.map(v=>`"${String(v??'').replace(/"/g,'""')}"`).join(',')).join('\n');
+  const a=document.createElement('a');a.href=URL.createObjectURL(new Blob(['﻿'+csv],{type:'text/csv'}));a.download='members.csv';a.click();
+}
+async function memberDetail(id){
+  const [{data:m},{data:lines},{data:ob}]=await Promise.all([
+    sb.from('v_member_balance').select('*').eq('id',id).single(),
+    sb.from('receipt_lines').select('amount,kind,receipt_batches(receipt_no,received_on,reverses)').eq('member_id',id),
+    sb.from('opening_balances').select('as_of,is_trial,legacy_monthly').eq('member_id',id).order('as_of',{ascending:false}).limit(1)]);
+  const lm=(ob&&ob[0]&&ob[0].legacy_monthly)||{};const edit=can('admin','approver');
+  openDlg(`<h2>${esc(nameOf(m))}</h2><p class="muted">กลุ่ม ${esc(m.group_code)} · เลขทะเบียน ${esc(m.reg_no)}</p>
+  ${m.needs_review?`<div class="notice">ต้องตรวจ: ${esc(m.needs_review)}</div>`:''}
+  <div class="kpi"><div><span class="muted">ล่วงหน้ายกมา${m.is_trial?' (ทดลอง)':''}</span><b>${baht(m.opening_advance)}</b></div><div><span class="muted">เติมเงินในระบบ</span><b>${baht(m.topup)}</b></div><div><span class="muted">ล่วงหน้าคงเหลือ</span><b>${baht(m.advance_now)}</b></div><div><span class="muted">ค้างยกมา</span><b>${baht(m.arrears_carried)}</b></div></div>
+  ${edit?`<h3>แก้ไขข้อมูล</h3><div class="row"><label>คำนำ<input id="ep" value="${esc(m.prefix)}"></label><label>ชื่อ<input id="ef" value="${esc(m.first_name)}"></label><label>สกุล<input id="el" value="${esc(m.last_name)}"></label>
+   <label>สถานะ<select id="es">${Object.entries(STATUS_TH).map(([k,v])=>`<option value="${k}" ${k===m.status?'selected':''}>${v}</option>`).join('')}</select></label></div>
+   <div class="row" style="margin-top:8px"><label>หมายเหตุต้องตรวจ (ลบข้อความเมื่อตรวจแล้ว)<input id="er" value="${esc(m.needs_review)}"></label><button class="pri" id="esave">บันทึก</button></div><div id="emsg"></div>`:''}
+  <h3>ยอดรายเดือนจาก Sheet (อ้างอิง)</h3><p class="muted">${Object.entries(lm).map(([k,v])=>`${k}: ${baht(v)}`).join(' · ')||'ไม่มี'}</p>
+  <h3>รายการรับเงินในระบบ</h3>${lines&&lines.length?`<table><tr><th>ใบเสร็จ</th><th>วันที่</th><th>ประเภท</th><th class="n">จำนวน</th></tr>${lines.map(l=>`<tr><td>${esc(l.receipt_batches.receipt_no)}</td><td>${thDate(l.receipt_batches.received_on)}</td><td>${KIND_TH[l.kind]}${l.receipt_batches.reverses?' (ยกเลิก)':''}</td><td class="n">${baht(l.amount)}</td></tr>`).join('')}</table>`:'<p class="muted">ยังไม่มี</p>'}
+  <div class="row" style="margin-top:12px"><button onclick="closeDlg()">ปิด</button></div>`);
+  if(edit)$('#esave').onclick=async()=>{const {error}=await sb.from('members').update({prefix:$('#ep').value.trim()||null,first_name:$('#ef').value.trim(),last_name:$('#el').value.trim()||null,status:$('#es').value,needs_review:$('#er').value.trim()||null}).eq('id',id);
+    $('#emsg').innerHTML=error?`<p class="err">${esc(error.message)}</p>`:'<p class="ok">บันทึกแล้ว</p>';if(!error)loadMembers();};
+}
+
+/* ===== รับเงินรายกลุ่ม ===== */
+let RCV={g:'',rows:[]};
+async function pageReceive(){
+  $('#main').innerHTML=`<div class="card"><h2>รับเงินรายกลุ่ม (ใบเสร็จรวม 1 ใบ พร้อมรายละเอียดรายสมาชิก)</h2>
+  <div class="row"><label style="max-width:170px">กลุ่ม<select id="rg">${groupOpts(RCV.g,false)}</select></label>
+  <label>ผู้นำส่งเงิน<input id="rp" placeholder="เช่น ผู้ประสานงานกลุ่ม"></label>
+  <label style="max-width:180px">ช่องทาง<select id="rc">${Object.entries(CH_TH).map(([k,v])=>`<option value="${k}">${v}</option>`).join('')}</select></label>
+  <label style="max-width:200px">เลขอ้างอิง (โอน/หักบัญชี)<input id="rr"></label></div>
+  <div class="row" style="margin-top:10px"><label style="max-width:200px">ประเภทเงิน<select id="rk">${['topup','annual_fee','entry_fee'].map(k=>`<option value="${k}">${KIND_TH[k]}</option>`).join('')}</select></label>
+  <label style="max-width:180px">ใส่ยอดเท่ากันทุกคน<input id="ra" type="number" min="0" step="0.01"></label><button id="rfill">ใส่ให้ทุกคน</button><button id="rclr">ล้างยอด</button></div>
+  <div id="rlist" style="margin-top:12px"><p class="muted">เลือกกลุ่มเพื่อแสดงรายชื่อ</p></div></div>`;
+  $('#rg').onchange=()=>{RCV.g=$('#rg').value;loadRcv()};
+  $('#rfill').onclick=()=>{document.querySelectorAll('#rlist input.amt').forEach(i=>i.value=$('#ra').value);sumRcv()};
+  $('#rclr').onclick=()=>{document.querySelectorAll('#rlist input.amt').forEach(i=>i.value='');sumRcv()};
+  if(RCV.g)loadRcv();
+}
+async function loadRcv(){
+  if(!RCV.g){$('#rlist').innerHTML='';return}
+  const {data,error}=await sb.from('v_member_balance').select('id,reg_no,prefix,first_name,last_name,status,advance_now').eq('group_code',RCV.g).in('status',['active','warning','pending']).order('reg_no');
+  if(error){$('#rlist').innerHTML=`<p class="err">${esc(error.message)}</p>`;return}
+  RCV.rows=data;
+  $('#rlist').innerHTML=`<div class="scroll"><table><thead><tr><th>เลขทะเบียน</th><th>ชื่อ-สกุล</th><th class="n">ล่วงหน้าคงเหลือ</th><th class="n" style="width:150px">จำนวนรับ (บาท)</th></tr></thead><tbody>
+  ${data.map((m,i)=>`<tr><td>${esc(m.reg_no)}</td><td>${esc(nameOf(m))}</td><td class="n">${baht(m.advance_now)}</td><td class="n"><input class="amt" data-i="${i}" type="number" min="0" step="0.01" style="width:120px;text-align:right"></td></tr>`).join('')}
+  </tbody></table></div><div class="row" style="margin-top:12px;justify-content:space-between"><b id="rsum">รวม 0 ราย 0.00 บาท</b>
+  <span><label style="display:inline-flex">หมายเหตุ<input id="rn"></label> <button class="pri" id="rsave">ออกใบเสร็จ</button></span></div><div id="rmsg"></div>`;
+  document.querySelectorAll('#rlist input.amt').forEach(i=>i.oninput=sumRcv);
+  $('#rsave').onclick=saveRcv;
+}
+function rcvLines(){return [...document.querySelectorAll('#rlist input.amt')].map(i=>({m:RCV.rows[+i.dataset.i],a:Number(i.value)})).filter(x=>x.a>0);}
+function sumRcv(){const l=rcvLines();$('#rsum').textContent=`รวม ${l.length} ราย ${baht(l.reduce((s,x)=>s+x.a,0))} บาท`;}
+async function saveRcv(){
+  const l=rcvLines();if(!l.length){$('#rmsg').innerHTML='<p class="err">ยังไม่ได้ใส่จำนวนเงิน</p>';return}
+  const total=l.reduce((s,x)=>s+x.a,0);if(!confirm(`ออกใบเสร็จกลุ่ม ${RCV.g} จำนวน ${l.length} ราย รวม ${baht(total)} บาท ?`))return;
+  $('#rsave').disabled=true;const kind=$('#rk').value;
+  const {data,error}=await sb.rpc('create_receipt',{p_group:RCV.g,p_payer:$('#rp').value.trim(),p_channel:$('#rc').value,p_ref:$('#rr').value.trim(),p_note:$('#rn').value.trim(),
+    p_lines:l.map(x=>({member_id:x.m.id,kind,amount:x.a}))});
+  $('#rsave').disabled=false;
+  if(error){$('#rmsg').innerHTML=`<p class="err">${esc(error.message.includes('receipt_ref_unique')?'เลขอ้างอิงนี้ถูกใช้ไปแล้ว':error.message)}</p>`;return}
+  $('#rmsg').innerHTML=`<p class="ok">ออกใบเสร็จ ${esc(data.receipt_no)} แล้ว</p>`;showReceipt(data.id);loadRcv();
+}
+
+/* ===== ใบเสร็จ ===== */
+async function pageReceipts(){
+  $('#main').innerHTML=`<div class="card"><h2>ใบเสร็จ</h2><div class="row"><label style="max-width:170px">กลุ่ม<select id="pg">${groupOpts('')}</select></label>
+  <label style="max-width:180px">ตั้งแต่วันที่<input type="date" id="pd1"></label><label style="max-width:180px">ถึงวันที่<input type="date" id="pd2"></label><button id="pgo">แสดง</button></div><div id="plist" style="margin-top:12px"></div></div>`;
+  $('#pgo').onclick=loadReceipts;loadReceipts();
+}
+async function loadReceipts(){
+  let q=sb.from('v_receipts').select('*').order('created_at',{ascending:false}).limit(300);
+  if($('#pg').value)q=q.eq('group_code',$('#pg').value);if($('#pd1').value)q=q.gte('received_on',$('#pd1').value);if($('#pd2').value)q=q.lte('received_on',$('#pd2').value);
+  const {data,error}=await q;if(error){$('#plist').innerHTML=`<p class="err">${esc(error.message)}</p>`;return}
+  const net=data.reduce((s,r)=>s+Number(r.total),0);
+  $('#plist').innerHTML=`<p class="muted">${data.length} ใบ · ยอดสุทธิ ${baht(net)} บาท</p><div class="scroll"><table><thead><tr><th>เลขที่</th><th>วันที่</th><th>กลุ่ม</th><th>ผู้นำส่ง</th><th>ช่องทาง</th><th class="n">ราย</th><th class="n">ยอด</th><th>ผู้รับเงิน</th><th></th></tr></thead><tbody>
+  ${data.map(r=>`<tr><td>${esc(r.receipt_no)} ${r.reverses?'<span class="tag b">ใบยกเลิก</span>':''}${r.cancelled?'<span class="tag g">ถูกยกเลิก</span>':''}</td><td>${thDate(r.received_on)}</td><td>${esc(r.group_code)}</td><td>${esc(r.payer_name)}</td><td>${CH_TH[r.channel]}</td><td class="n">${r.line_count}</td><td class="n">${baht(r.total)}</td><td>${esc(r.created_by_name)}</td><td><button data-id="${r.id}">ดู/พิมพ์</button></td></tr>`).join('')}
+  </tbody></table></div>`;
+  $('#plist').querySelectorAll('button[data-id]').forEach(b=>b.onclick=()=>showReceipt(b.dataset.id));
+}
+async function showReceipt(id){
+  const [{data:r},{data:lines}]=await Promise.all([sb.from('v_receipts').select('*').eq('id',id).single(),
+    sb.from('receipt_lines').select('line_no,amount,kind,members(reg_no,prefix,first_name,last_name)').eq('batch_id',id).order('line_no')]);
+  const html=`<div style="text-align:center"><b style="font-size:16px">${ORG_NAME}</b><br>${r.reverses?'ใบยกเลิกใบเสร็จ':'ใบเสร็จรับเงิน (รวมรายกลุ่ม)'}</div>
+  <p>เลขที่ <b>${esc(r.receipt_no)}</b> &nbsp; วันที่ ${thDate(r.received_on)} &nbsp; กลุ่ม ${esc(r.group_code||'-')}<br>ได้รับเงินจาก ${esc(r.payer_name||'-')} &nbsp; ช่องทาง ${CH_TH[r.channel]}${r.ref?' เลขอ้างอิง '+esc(r.ref):''}${r.note?'<br>หมายเหตุ '+esc(r.note):''}</p>
+  <table style="width:100%"><tr><th>ลำดับ</th><th>เลขทะเบียน</th><th>ชื่อ-สกุล</th><th>รายการ</th><th class="n">จำนวนเงิน</th></tr>
+  ${lines.map(l=>`<tr><td>${l.line_no}</td><td>${esc(l.members.reg_no)}</td><td>${esc(nameOf(l.members))}</td><td>${KIND_TH[l.kind]}</td><td class="n">${baht(l.amount)}</td></tr>`).join('')}
+  <tr><td colspan="4"><b>รวม ${lines.length} ราย (${bahtText(r.total)})</b></td><td class="n"><b>${baht(r.total)}</b></td></tr></table>
+  <p style="margin-top:28px">ลงชื่อ ........................................ ผู้รับเงิน (${esc(r.created_by_name||'')})</p>`;
+  $('#receiptPrint').innerHTML=html;
+  openDlg(`${r.cancelled?'<div class="notice">ใบเสร็จนี้ถูกยกเลิกแล้ว</div>':''}${html}<div class="row" style="margin-top:12px"><button class="pri" onclick="window.print()">พิมพ์</button>
+  ${can('admin','approver')&&!r.reverses&&!r.cancelled?'<button class="bad" id="rcx">ยกเลิกใบเสร็จ</button>':''}<button onclick="closeDlg()">ปิด</button></div><div id="rxm"></div>`);
+  if($('#rcx'))$('#rcx').onclick=async()=>{const why=prompt('เหตุผลการยกเลิก');if(!why)return;
+    const {data,error}=await sb.rpc('cancel_receipt',{p_id:id,p_note:why});
+    $('#rxm').innerHTML=error?`<p class="err">${esc(error.message)}</p>`:`<p class="ok">ออกใบยกเลิก ${esc(data.receipt_no)} แล้ว</p>`;if(!error&&TAB==='receipts')loadReceipts();};
+}
+
+/* ===== กติกา ===== */
+async function pageRules(){
+  const today=new Date().toISOString().slice(0,10);
+  const [{data:defs},{data:vers}]=await Promise.all([sb.from('rule_definitions').select('*').order('key'),sb.from('rule_versions').select('*').order('effective_from',{ascending:false}).order('created_at',{ascending:false})]);
+  const cur=k=>vers.find(v=>v.key===k&&v.effective_from<=today);
+  const opt=d=>{const m=(d.note||'').match(/ตัวเลือก: (\{.*\})/);try{return m?JSON.parse(m[1]):null}catch{return null}};
+  const show=(d,v)=>{const o=opt(d);const x=typeof v==='string'?v:JSON.stringify(v).replace(/"/g,'');return o&&o[x]?o[x]:x+(d.unit?' '+d.unit:'')};
+  $('#main').innerHTML=`<div class="card"><h2>กติกาที่ใช้ในระบบ</h2><p class="muted">ค่าเริ่มต้นตามข้อบังคับ พ.ศ. 2554 การเปลี่ยนค่าต้องอ้างเลขมติกรรมการ และแก้หรือลบย้อนหลังไม่ได้</p>
+  <div class="scroll"><table><thead><tr><th>กติกา</th><th>ค่าที่ใช้วันนี้</th><th>ที่มา</th><th></th></tr></thead><tbody>
+  ${defs.map(d=>{const v=cur(d.key);return `<tr><td>${esc(d.label)} ${d.pending_resolution&&!v?'<span class="tag w">รอมติ</span>':''}</td><td><b>${esc(show(d,v?v.value:d.default_value))}</b></td>
+   <td class="muted">${v?`มติ ${esc(v.resolution_no)} มีผล ${thDate(v.effective_from)}`:'ข้อบังคับ '+esc(d.bylaw_ref||'')}</td>
+   <td>${can('admin','approver')?`<button data-k="${d.key}">บันทึกมติ</button>`:''}</td></tr>`}).join('')}</tbody></table></div></div>
+  <div class="card"><h3>ประวัติการเปลี่ยนกติกา</h3>${vers.length?`<table><tr><th>กติกา</th><th>ค่า</th><th>มีผล</th><th>มติ</th><th>บันทึกเมื่อ</th></tr>${vers.map(v=>{const d=defs.find(x=>x.key===v.key);return `<tr><td>${esc(d?d.label:v.key)}</td><td>${esc(show(d,v.value))}</td><td>${thDate(v.effective_from)}</td><td>${esc(v.resolution_no)}${v.meeting_date?' ('+thDate(v.meeting_date)+')':''}</td><td>${thDT(v.created_at)}</td></tr>`}).join('')}</table>`:'<p class="muted">ยังไม่มีการเปลี่ยนแปลง</p>'}</div>`;
+  $('#main').querySelectorAll('button[data-k]').forEach(b=>b.onclick=()=>{const d=defs.find(x=>x.key===b.dataset.k);const o=opt(d);
+    openDlg(`<h2>บันทึกมติ: ${esc(d.label)}</h2><form id="vf"><div class="row">
+    <label>ค่าใหม่${o?`<select id="vv">${Object.entries(o).map(([k,l])=>`<option value="${k}">${esc(l)}</option>`).join('')}</select>`:`<input id="vv" type="number" step="any" required>`}</label>
+    <label>มีผลตั้งแต่<input id="ve" type="date" required value="${today}"></label></div><div class="row" style="margin-top:8px">
+    <label>เลขมติ<input id="vr" required placeholder="เช่น มติที่ประชุมกรรมการ ครั้งที่ 1/2570"></label><label>วันที่ประชุม<input id="vm" type="date"></label></div>
+    <label style="margin-top:8px">หมายเหตุ<input id="vn"></label><div class="row" style="margin-top:12px"><button class="pri">บันทึก</button><button type="button" onclick="closeDlg()">ยกเลิก</button></div><div class="err" id="vx"></div></form>`);
+    $('#vf').onsubmit=async e=>{e.preventDefault();const raw=$('#vv').value;
+      const {error}=await sb.from('rule_versions').insert({key:d.key,value:o?raw:Number(raw),effective_from:$('#ve').value,resolution_no:$('#vr').value.trim(),meeting_date:$('#vm').value||null,note:$('#vn').value.trim()||null});
+      if(error){$('#vx').textContent=error.message;return}closeDlg();pageRules();};});
+}
+
+/* ===== ผู้ใช้งานและสิทธิ์ ===== */
+async function pageUsers(){
+  $('#main').innerHTML=`<div class="card"><h2>ผู้ใช้งานและสิทธิ์</h2>
+  <table style="margin-bottom:12px"><tr><th>บทบาท</th><th>ทำอะไรได้</th></tr>
+  <tr><td>ผู้ดูแลระบบ</td><td>ทุกอย่าง รวมถึงเพิ่มผู้ใช้และกำหนดสิทธิ์</td></tr>
+  <tr><td>คนรับเงิน</td><td>รับเงินและออกใบเสร็จ ดูทะเบียน</td></tr>
+  <tr><td>คนอนุมัติ</td><td>แก้ไขทะเบียน ยกเลิกใบเสร็จ บันทึกมติกติกา ดูประวัติการแก้ไข</td></tr>
+  <tr><td>กรรมการ</td><td>ดูได้ทุกหน้า แก้ไขไม่ได้</td></tr></table>
+  <button class="pri" id="uadd">เพิ่มผู้ใช้งาน</button><div id="ulist" style="margin-top:12px"><p class="muted">กำลังโหลด...</p></div></div>`;
+  $('#uadd').onclick=()=>{openDlg(`<h2>เพิ่มผู้ใช้งาน</h2><form id="uf"><div class="row"><label>ชื่อ-สกุล<input id="un" required></label>
+   <label>บทบาท<select id="ur">${Object.entries(ROLE_TH).map(([k,v])=>`<option value="${k}" ${k==='cashier'?'selected':''}>${v}</option>`).join('')}</select></label></div><div class="row" style="margin-top:8px">
+   <label>ชื่อผู้ใช้ (ภาษาอังกฤษ ใช้ล็อกอิน)<input id="uu" required pattern="[A-Za-z0-9._-]+"></label><label>รหัสผ่านเริ่มต้น (อย่างน้อย 8 ตัว)<input id="up" required minlength="8"></label></div>
+   <p class="muted">แจ้งชื่อผู้ใช้และรหัสผ่านให้เจ้าหน้าที่ แล้วให้เปลี่ยนรหัสผ่านเองหลังเข้าระบบครั้งแรก</p>
+   <div class="row"><button class="pri">สร้างบัญชี</button><button type="button" onclick="closeDlg()">ยกเลิก</button></div><div class="err" id="ux"></div></form>`);
+   $('#uf').onsubmit=async e=>{e.preventDefault();$('#ux').textContent='กำลังสร้าง...';
+     try{await fn({action:'create',full_name:$('#un').value.trim(),role:$('#ur').value,username:$('#uu').value.trim(),password:$('#up').value});closeDlg();loadUsers();}catch(err){$('#ux').textContent=err.message}};};
+  loadUsers();
+}
+async function loadUsers(){
+  try{const {users}=await fn({action:'list'});
+    $('#ulist').innerHTML=`<table><thead><tr><th>ชื่อ-สกุล</th><th>ชื่อผู้ใช้</th><th>บทบาท</th><th>สถานะ</th><th>เข้าระบบล่าสุด</th><th></th></tr></thead><tbody>
+    ${users.map(u=>`<tr><td>${esc(u.full_name)}</td><td>${esc(u.username)}</td>
+     <td><select data-role="${u.user_id}" ${u.user_id===ME.user_id?'disabled':''}>${Object.entries(ROLE_TH).map(([k,v])=>`<option value="${k}" ${k===u.role?'selected':''}>${v}</option>`).join('')}</select></td>
+     <td>${u.active?'<span class="tag">ใช้งาน</span>':'<span class="tag b">ปิดใช้งาน</span>'}</td><td>${thDT(u.last_sign_in_at)||'-'}</td>
+     <td>${u.user_id===ME.user_id?'<span class="muted">บัญชีของคุณ</span>':`<button data-act="${u.user_id}" data-on="${u.active}">${u.active?'ปิดใช้งาน':'เปิดใช้งาน'}</button> <button data-pw="${u.user_id}">ตั้งรหัสผ่านใหม่</button>`}</td></tr>`).join('')}</tbody></table><div id="umsg"></div>`;
+    const msg=(t,ok)=>$('#umsg').innerHTML=`<p class="${ok?'ok':'err'}">${esc(t)}</p>`;
+    $('#ulist').querySelectorAll('select[data-role]').forEach(s=>s.onchange=async()=>{try{await fn({action:'update',user_id:s.dataset.role,role:s.value});msg('เปลี่ยนบทบาทแล้ว',1)}catch(e){msg(e.message)}});
+    $('#ulist').querySelectorAll('button[data-act]').forEach(b=>b.onclick=async()=>{const on=b.dataset.on==='true';if(!confirm(on?'ปิดใช้งานบัญชีนี้?':'เปิดใช้งานบัญชีนี้?'))return;
+      try{await fn({action:'update',user_id:b.dataset.act,active:!on});loadUsers()}catch(e){msg(e.message)}});
+    $('#ulist').querySelectorAll('button[data-pw]').forEach(b=>b.onclick=async()=>{const p=prompt('รหัสผ่านใหม่ (อย่างน้อย 8 ตัว)');if(!p)return;
+      try{await fn({action:'reset_password',user_id:b.dataset.pw,password:p});msg('ตั้งรหัสผ่านใหม่แล้ว',1)}catch(e){msg(e.message)}});
+  }catch(e){$('#ulist').innerHTML=`<p class="err">${esc(e.message)}</p>`}
+}
+
+/* ===== ประวัติการแก้ไข ===== */
+async function pageAudit(){
+  const {data,error}=await sb.from('audit_log').select('id,at,actor,table_name,action,row_pk,old_row,new_row').not('table_name','in','(opening_balances)').order('id',{ascending:false}).limit(200);
+  const {data:staff}=await sb.from('staff_profiles').select('user_id,full_name');
+  const who=id=>(staff||[]).find(s=>s.user_id===id)?.full_name||(id?'ผู้ใช้อื่น':'ระบบ/นำเข้าข้อมูล');
+  const diff=(o,n)=>{if(!o||!n)return'';return Object.keys(n).filter(k=>!['updated_at'].includes(k)&&JSON.stringify(o[k])!==JSON.stringify(n[k])).map(k=>`${k}: ${esc(JSON.stringify(o[k]))} → ${esc(JSON.stringify(n[k]))}`).join('<br>')};
+  $('#main').innerHTML=`<div class="card"><h2>ประวัติการแก้ไข (200 รายการล่าสุด)</h2>${error?`<p class="err">${esc(error.message)}</p>`:`<div class="scroll"><table><thead><tr><th>เวลา</th><th>ผู้ทำ</th><th>ตาราง</th><th>การกระทำ</th><th>รายละเอียด</th></tr></thead><tbody>
+  ${data.map(a=>`<tr><td>${thDT(a.at)}</td><td>${esc(who(a.actor))}</td><td>${esc(a.table_name)}</td><td>${esc(a.action)}</td><td class="muted" style="font-size:13px">${a.action==='UPDATE'?diff(a.old_row,a.new_row):esc(a.row_pk||'')}</td></tr>`).join('')}</tbody></table></div>`}</div>`;
+}
+
+sb.auth.onAuthStateChange((ev)=>{if(ev==='SIGNED_OUT'){ME=null;renderLogin()}});
+start();
+</script>
+</body>
+</html>
