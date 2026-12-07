@@ -196,7 +196,7 @@ async function exportMembers(){
   const a=document.createElement('a');a.href=URL.createObjectURL(new Blob(['﻿'+csv],{type:'text/csv'}));a.download='members.csv';a.click();
 }
 /* ===== รับเงินรายกลุ่ม ===== */
-let RCV={g:'',rows:[]};
+let RCV={g:'',rows:[],open:{}};
 async function pageReceive(){
   $('#main').innerHTML=`<div class="card"><h2>รับเงินรายกลุ่ม (ใบเสร็จรวม 1 ใบ พร้อมรายละเอียดรายสมาชิก)</h2>
   <div class="row"><label style="max-width:170px">กลุ่ม<select id="rg">${groupOpts(RCV.g,false)}</select></label>
@@ -205,7 +205,7 @@ async function pageReceive(){
   <label style="max-width:200px">เลขอ้างอิง (โอน/หักบัญชี)<input id="rr"></label></div>
   <div class="row" style="margin-top:10px"><label style="max-width:200px">ประเภทเงิน<select id="rk">${['topup','bill','annual_fee','entry_fee'].map(k=>`<option value="${k}">${KIND_TH[k]}</option>`).join('')}</select></label>
   <label style="max-width:180px">ใส่ยอดเท่ากันทุกคน<input id="ra" type="number" min="0" step="0.01"></label><button id="rfill">ใส่ให้ทุกคน</button><button id="rclr">ล้างยอด</button></div>
-  <p class="muted" style="margin:6px 0 0">"ชำระตามใบแจ้งยอด" จะตัดยอดค้างงวดเก่าสุดก่อน ส่วนที่เกินเป็นเงินล่วงหน้าให้อัตโนมัติ</p>
+  <p class="muted" style="margin:6px 0 0">"ชำระตามใบแจ้งยอด" จะตัดยอดค้างงวดเก่าสุดก่อน ส่วนที่เกินเป็นเงินล่วงหน้าให้อัตโนมัติ ใบเสร็จจะระบุงวดและเลขศพที่ชำระ ส่วน "เงินล่วงหน้า" เป็นเงินฝากไว้ ยังไม่ผูกกับศพใด ระบบจะตัดเมื่อปิดงวดและบันทึกว่าตัดศพใดไว้ในประวัติของสมาชิก</p>
   <div id="rlist" style="margin-top:12px"><p class="muted">เลือกกลุ่มเพื่อแสดงรายชื่อ</p></div></div>${importCard()}`;
   bindImport();
   $('#rg').onchange=()=>{RCV.g=$('#rg').value;loadRcv()};
@@ -217,9 +217,14 @@ async function loadRcv(){
   if(!RCV.g){$('#rlist').innerHTML='';return}
   const {data,error}=await sb.from('v_member_balance').select('id,reg_no,prefix,first_name,last_name,status,advance_now,notice_due').eq('group_code',RCV.g).in('status',['active','warning','pending']).order('reg_no');
   if(error){$('#rlist').innerHTML=`<p class="err">${esc(error.message)}</p>`;return}
-  RCV.rows=data;
+  RCV.rows=data;const due=data.filter(x=>+x.notice_due>0).map(x=>x.id);RCV.open={};
+  if(due.length){const [{data:cc},{data:bl}]=await Promise.all([sb.from('cycle_charges').select('member_id,amount,from_advance,cycles!inner(id,ym,status,totals)').in('member_id',due).eq('cycles.status','approved'),
+      sb.from('receipt_lines').select('member_id,cycle_id,amount').in('member_id',due).eq('kind','bill')]);
+    (cc||[]).forEach(x=>{const paid=(bl||[]).filter(l=>l.member_id===x.member_id&&l.cycle_id===x.cycles.id).reduce((s,l)=>s+Number(l.amount),0);const left=Number(x.amount)-Number(x.from_advance)-paid;
+      if(left>0.004)(RCV.open[x.member_id]=RCV.open[x.member_id]||[]).push({c:x.cycles,left});});
+    Object.values(RCV.open).forEach(L=>L.sort((a,b)=>a.c.ym<b.c.ym?-1:1));}
   $('#rlist').innerHTML=`<div class="scroll"><table><thead><tr><th>เลขทะเบียน</th><th>ชื่อ-สกุล</th><th class="n">ล่วงหน้าคงเหลือ</th><th class="n">ใบแจ้งยอดค้าง</th><th class="n" style="width:150px">จำนวนรับ (บาท)</th></tr></thead><tbody>
-  ${data.map((m,i)=>`<tr><td>${esc(m.reg_no)}</td><td>${esc(nameOf(m))}</td><td class="n">${baht(m.advance_now)}</td><td class="n">${+m.notice_due?baht(m.notice_due):''}</td><td class="n"><input class="amt" data-i="${i}" type="number" min="0" step="0.01" style="width:120px;text-align:right"></td></tr>`).join('')}
+  ${data.map((m,i)=>`<tr><td>${esc(m.reg_no)}</td><td>${esc(nameOf(m))}</td><td class="n">${baht(m.advance_now)}</td><td class="n">${+m.notice_due?baht(m.notice_due)+(RCV.open[m.id]||[]).map(o=>`<br><small class="muted">${esc(cycleLabel(o.c))}: ${baht(o.left)}</small>`).join(''):''}</td><td class="n"><input class="amt" data-i="${i}" type="number" min="0" step="0.01" style="width:120px;text-align:right"></td></tr>`).join('')}
   </tbody></table></div><div class="row" style="margin-top:12px;justify-content:space-between"><b id="rsum">รวม 0 ราย 0.00 บาท</b>
   <span><label style="display:inline-flex">หมายเหตุ<input id="rn"></label> <button class="pri" id="rsave">ออกใบเสร็จ</button></span></div><div id="rmsg"></div>`;
   document.querySelectorAll('#rlist input.amt').forEach(i=>i.oninput=sumRcv);
@@ -238,6 +243,12 @@ async function saveRcv(){
   $('#rmsg').innerHTML=`<p class="ok">ออกใบเสร็จ ${esc(data.receipt_no)} แล้ว</p>`;showReceipt(data.id);loadRcv();
 }
 
+/* ===== งวดและเลขศพ ===== */
+function caseRange(t){const D=((t&&t.deaths)||[]).filter(d=>d.eligible).sort((a,b)=>a.case_year-b.case_year||a.case_no-b.case_no);if(!D.length)return 'ไม่มีศพ';
+  const by={};D.forEach(d=>(by[d.case_year]=by[d.case_year]||[]).push(d.case_no));
+  const txt=Object.entries(by).map(([y,L])=>{const parts=[];let s=L[0],q=L[0];for(const x of L.slice(1).concat([null])){if(x===q+1){q=x;continue}parts.push(s===q?String(s):s+'–'+q);s=q=x;}return parts.join(', ')+'/'+(Number(y)+543)}).join(' และ ');
+  return 'ศพที่ '+txt+' ('+D.length+' ศพ)';}
+const cycleLabel=c=>c?'งวด '+ymTh(c.ym)+' '+caseRange(c.totals):'';
 /* ===== ใบเสร็จ ===== */
 async function pageReceipts(){
   $('#main').innerHTML=`<div class="card"><h2>ใบเสร็จ</h2><div class="row"><label style="max-width:170px">กลุ่ม<select id="pg">${groupOpts('')}</select></label>
@@ -256,11 +267,11 @@ async function loadReceipts(){
 }
 async function showReceipt(id){
   const [{data:r},{data:lines}]=await Promise.all([sb.from('v_receipts').select('*').eq('id',id).single(),
-    sb.from('receipt_lines').select('line_no,amount,kind,members(reg_no,prefix,first_name,last_name)').eq('batch_id',id).order('line_no')]);
+    sb.from('receipt_lines').select('line_no,amount,kind,cycle_id,cycles(ym,totals),members(reg_no,prefix,first_name,last_name)').eq('batch_id',id).order('line_no')]);
   const html=`<div style="text-align:center"><b style="font-size:16px">${ORG_NAME}</b><br>${r.reverses?'ใบยกเลิกใบเสร็จ':'ใบเสร็จรับเงิน (รวมรายกลุ่ม)'}</div>
   <p>เลขที่ <b>${esc(r.receipt_no)}</b> &nbsp; วันที่ ${thDate(r.received_on)} &nbsp; กลุ่ม ${esc(r.group_code||'-')}<br>ได้รับเงินจาก ${esc(r.payer_name||'-')} &nbsp; ช่องทาง ${CH_TH[r.channel]}${r.ref?' เลขอ้างอิง '+esc(r.ref):''}${r.note?'<br>หมายเหตุ '+esc(r.note):''}</p>
   <table style="width:100%"><tr><th>ลำดับ</th><th>เลขทะเบียน</th><th>ชื่อ-สกุล</th><th>รายการ</th><th class="n">จำนวนเงิน</th></tr>
-  ${lines.map(l=>`<tr><td>${l.line_no}</td><td>${esc(l.members.reg_no)}</td><td>${esc(nameOf(l.members))}</td><td>${KIND_TH[l.kind]}</td><td class="n">${baht(l.amount)}</td></tr>`).join('')}
+  ${lines.map(l=>`<tr><td>${l.line_no}</td><td>${esc(l.members.reg_no)}</td><td>${esc(nameOf(l.members))}</td><td>${KIND_TH[l.kind]}${l.cycles?'<br><small>'+esc(cycleLabel(l.cycles))+'</small>':''}</td><td class="n">${baht(l.amount)}</td></tr>`).join('')}
   <tr><td colspan="4"><b>รวม ${lines.length} ราย (${bahtText(r.total)})</b></td><td class="n"><b>${baht(r.total)}</b></td></tr></table>
   <p style="margin-top:28px">ลงชื่อ ........................................ ผู้รับเงิน (${esc(r.created_by_name||'')})</p>`;
   $('#receiptPrint').innerHTML=html;
@@ -575,12 +586,13 @@ const thAge=b=>{if(!b)return'';const d=new Date(b),t=new Date();let a=t.getFullY
 const nidOk=s=>{if(!/^\d{13}$/.test(s))return false;let x=0;for(let i=0;i<12;i++)x+=+s[i]*(13-i);return (11-x%11)%10===+s[12]};
 async function memberDetail(id){
   const canPriv=can(...PRIV_ROLES),edit=can('admin','approver');
-  const [{data:m},{data:mm0},{data:lines},{data:ob},{data:bens},pv]=await Promise.all([
+  const [{data:m},{data:mm0},{data:lines},{data:ob},{data:bens},{data:chg},pv]=await Promise.all([
     sb.from('v_member_balance').select('*').eq('id',id).single(),
     sb.from('members').select('gender,coop_member_no,join_date,applied_on,left_date,left_reason,left_resolution,death_date').eq('id',id).single(),
-    sb.from('receipt_lines').select('amount,kind,receipt_batches(receipt_no,received_on,reverses)').eq('member_id',id),
+    sb.from('receipt_lines').select('amount,kind,cycle_id,cycles(ym,totals),receipt_batches(receipt_no,received_on,reverses)').eq('member_id',id),
     sb.from('opening_balances').select('as_of,is_trial,legacy_monthly').eq('member_id',id).order('as_of',{ascending:false}).limit(1),
     sb.from('beneficiaries').select('*').eq('member_id',id).order('priority'),
+    sb.from('cycle_charges').select('amount,from_advance,cycles(id,ym,status,collect_method,due_date,totals)').eq('member_id',id),
     canPriv?sb.from('member_private').select('*').eq('member_id',id).maybeSingle():Promise.resolve({data:null})]);
   const p=pv.data||{},mm=mm0||{},lm=(ob&&ob[0]&&ob[0].legacy_monthly)||{};
   openDlg(`<h2>${esc(nameOf(m))} <span class="tag ${m.status==='active'?'':m.status==='pending'?'w':'b'}">${STATUS_TH[m.status]}</span></h2><p class="muted">กลุ่ม ${esc(m.group_code)} · เลขทะเบียน ${esc(m.reg_no)}${mm.join_date?' · เป็นสมาชิกตั้งแต่ '+thDate(mm.join_date):''}${mm.left_date?' · พ้นสภาพ '+thDate(mm.left_date):''}</p>
@@ -602,8 +614,14 @@ async function memberDetail(id){
   ${bens&&bens.length?`<table><tr><th>ลำดับ</th><th>ชื่อ-สกุล</th><th>ความสัมพันธ์</th><th>โทรศัพท์</th><th></th></tr>${bens.map((b,i)=>`<tr><td>${i+1}</td><td>${esc(b.full_name)}</td><td>${esc(b.relation)}</td><td>${esc(b.phone)}</td><td>${edit?`${i>0?`<button data-bup="${i}" title="เลื่อนขึ้น">▲</button>`:''} ${i<bens.length-1?`<button data-bup="${i+1}" title="เลื่อนลง">▼</button>`:''} <button class="bad" data-bdel="${b.id}">ลบ</button>`:''}</td></tr>`).join('')}</table>`:'<p class="muted">ยังไม่ได้ระบุ</p>'}
   ${canPriv?`<div class="row" style="margin-top:6px"><label style="max-width:80px">ลำดับ<input id="bp" type="number" min="1" value="${(bens||[]).length+1}"></label><label>ชื่อ-สกุลผู้รับเงิน<input id="bn"></label>
    <label style="max-width:160px">ความสัมพันธ์<select id="br">${['คู่สมรส','บุตร','บิดา','มารดา','ผู้อุปการะ','อื่น ๆ'].map(x=>`<option>${x}</option>`).join('')}</select></label><label style="max-width:150px">โทรศัพท์<input id="bt"></label><button id="badd">เพิ่มผู้รับเงิน</button></div><div id="bmsg"></div>`:''}
-  <h3>ยอดรายเดือนจาก Sheet (อ้างอิง)</h3><p class="muted">${Object.entries(lm).map(([k,v])=>`${k}: ${baht(v)}`).join(' · ')||'ไม่มี'}</p>
-  <h3>รายการรับเงินในระบบ</h3>${lines&&lines.length?`<table><tr><th>ใบเสร็จ</th><th>วันที่</th><th>ประเภท</th><th class="n">จำนวน</th></tr>${lines.map(l=>`<tr><td>${esc(l.receipt_batches.receipt_no)}</td><td>${thDate(l.receipt_batches.received_on)}</td><td>${KIND_TH[l.kind]}${l.receipt_batches.reverses?' (ยกเลิก)':''}</td><td class="n">${baht(l.amount)}</td></tr>`).join('')}</table>`:'<p class="muted">ยังไม่มี</p>'}
+  <h3>ประวัติการเรียกเก็บรายงวด (จ่ายศพไหน งวดไหน)</h3>${(()=>{const C=(chg||[]).filter(x=>x.cycles&&x.cycles.status!=='void').sort((a,b)=>a.cycles.ym<b.cycles.ym?1:-1);
+    if(!C.length)return '<p class="muted">ยังไม่มีงวดที่ปิดในระบบ (ก่อนหน้านี้ดูยอดรายเดือนจาก Sheet ด้านล่าง)</p>';
+    return `<table><tr><th>งวด / เลขศพ</th><th class="n">เรียกเก็บ</th><th class="n">ตัดจากเงินล่วงหน้า</th><th class="n">ชำระตามใบแจ้ง</th><th class="n">คงค้าง</th><th>ใบเสร็จ</th></tr>${C.map(x=>{const c=x.cycles;
+      const L=(lines||[]).filter(l=>l.cycle_id===c.id&&l.kind==='bill');const paid=L.reduce((s,l)=>s+Number(l.amount),0);const left=Number(x.amount)-Number(x.from_advance)-paid;
+      return `<tr><td>${esc(cycleLabel(c))}${c.status==='draft'?' <span class="tag w">รออนุมัติ</span>':''}</td><td class="n">${baht(x.amount)}</td><td class="n">${+x.from_advance?baht(x.from_advance):''}</td><td class="n">${paid?baht(paid):''}</td>
+       <td class="n">${left>0.004?'<b style="color:var(--bad)">'+baht(left)+'</b>'+(c.due_date?'<br><small>ครบ '+thDate(c.due_date)+'</small>':''):'<span class="tag">ครบ</span>'}</td><td><small>${[...new Set(L.map(l=>l.receipt_batches.receipt_no))].map(esc).join(', ')}</small></td></tr>`}).join('')}</table>`;})()}
+  <h3>ยอดหักรายเดือนจาก Sheet (ก่อนเข้าระบบ)</h3><p class="muted">${Object.entries(lm).map(([k,v])=>`${ymTh(k)}: ${baht(v)}${+v>0&&+v%15===0?' (≈ '+(+v/15)+' ศพ)':''}`).join(' · ')||'ไม่มี'}<br><small>Sheet บันทึกเป็นยอดรวมรายเดือน ไม่ได้ระบุเลขศพ จำนวนศพประมาณจาก 15 บาท/ศพ</small></p>
+  <h3>รายการรับเงินในระบบ</h3>${lines&&lines.length?`<table><tr><th>ใบเสร็จ</th><th>วันที่</th><th>ประเภท</th><th class="n">จำนวน</th></tr>${lines.map(l=>`<tr><td>${esc(l.receipt_batches.receipt_no)}</td><td>${thDate(l.receipt_batches.received_on)}</td><td>${KIND_TH[l.kind]}${l.cycles?' '+esc(cycleLabel(l.cycles)):''}${l.receipt_batches.reverses?' (ยกเลิก)':''}</td><td class="n">${baht(l.amount)}</td></tr>`).join('')}</table>`:'<p class="muted">ยังไม่มี</p>'}
   <div class="row" style="margin-top:12px">${canPriv?'<button class="pri" id="mprint">พิมพ์ใบสมัคร / หนังสือระบุผู้รับเงิน</button>':''}<button onclick="closeDlg()">ปิด</button></div>`);
   if($('#mprint'))$('#mprint').onclick=()=>printApplication(id);
   const msg=(el,t,ok)=>$(el).innerHTML=`<p class="${ok?'ok':'err'}">${esc(t)}</p>`;
