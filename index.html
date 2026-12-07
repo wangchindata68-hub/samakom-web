@@ -624,12 +624,13 @@ async function renderReport(){
         if(x){const extra=Number(x.got_now)-Number(x.got_close),out=Number(x.due)-Number(x.got_now);left=Math.round(extra*100)/100;a2=Math.round(left*pct)/100;h2=Math.round((left-a2)*100)/100;
           info=`<br><span class="muted">เก็บเพิ่มหลังปิดงวด ${baht(extra)} · ยังค้าง ${baht(out)} (${n0(x.shortfall_members)} ราย)</span>`;}
         const p1=pays.find(p=>p.death_id===d.death_id&&p.installment===1),p2=pays.find(p=>p.death_id===d.death_id&&p.installment===2);
-        const st=(p,inst,gross,adm2,net,due)=>p&&p.paid_date?`<span class="tag">จ่ายแล้ว ${thDate(p.paid_date)}</span>`:c&&c.status==='approved'&&can('admin','approver')&&net>0?`<button data-pay='${esc(JSON.stringify({death_id:d.death_id,installment:inst,gross,admin_fee:adm2,net,due_date:due,name:d.beneficiary_name||'',rel:d.beneficiary_relation||'',who:d.name}))}'>บันทึกจ่าย</button>`:'<span class="muted">รอ</span>';
+        const st=(p,inst,gross,adm2,net,due)=>p&&p.paid_date?`<span class="tag">จ่ายแล้ว ${thDate(p.paid_date)}</span> <button data-pv="${p.id}">ใบจ่าย</button>`:c&&c.status==='approved'&&can('admin','approver')&&net>0?`<button data-pay='${esc(JSON.stringify({death_id:d.death_id,installment:inst,gross,admin_fee:adm2,net,due_date:due,name:d.beneficiary_name||'',rel:d.beneficiary_relation||'',who:d.name}))}'>บันทึกจ่าย</button>`:'<span class="muted">รอ</span>';
         return [esc(d.reg_no),esc(d.name),esc([d.beneficiary_name,d.beneficiary_relation&&'('+d.beneficiary_relation+')'].filter(Boolean).join(' '))||'<span class="muted">ยังไม่ระบุ</span>',
           baht(h1)+note,thDate(d.pay1),st(p1,1,got,adm,h1,d.pay1),(p2&&x?baht(p2.net):baht(h2))+(p2&&x&&left>Number(p2.gross)+0.004?`<br><span class="tag w">เก็บได้หลังจ่ายงวด 2 อีก ${baht(left-Number(p2.gross))} บาท เข้าเป็นเงินบริจาค</span>`:'')+info,thDate(d.pay2),st(p2,2,left,a2,h2,d.pay2)];});
       out.innerHTML=`<h3>การจ่ายเงินสงเคราะห์ทายาท งวด ${ymTh(ym)}</h3>${head}<p class="muted">ผู้รับเงินตามลำดับสิทธิ ข้อ 22 · ${CC?'งวด 2 = เงินที่สมาชิกซึ่งค้าง ณ วันปิดงวดมาชำระภายหลัง (เติมเงินล่วงหน้าแล้วระบบนำไปชดเชยยอดติดลบของงวดเก่าก่อน) นับถึงวันนี้ หักค่าจัดการแล้ว · จ่ายทายาทถึงงวด 2 เท่านั้น เงินที่เก็บได้หลังจ่ายงวด 2 แล้วเข้าเป็นเงินบริจาคของสมาคมฯ':'งวด 2 = ยอดที่ยังเก็บไม่ได้ หักค่าจัดการแล้ว (ประมาณ)'}</p>`+
         tbl('r5tab',[['เลขทะเบียน'],['ผู้เสียชีวิต'],['ผู้รับเงิน'],['งวด 1 (สุทธิ)',1],['กำหนดจ่าย'],['สถานะงวด 1'],[CC?'งวด 2 (สุทธิ ถึงวันนี้)':'งวด 2 (ประมาณ)',1],['กำหนดจ่าย'],['สถานะงวด 2']],rows);
-      out.querySelectorAll('button[data-pay]').forEach(b=>b.onclick=()=>payoutDialog(JSON.parse(b.dataset.pay)));}}
+      out.querySelectorAll('button[data-pay]').forEach(b=>b.onclick=()=>payoutDialog(JSON.parse(b.dataset.pay)));
+      out.querySelectorAll('button[data-pv]').forEach(b=>b.onclick=()=>printPayout(b.dataset.pv));}}
   if(r==='r3'){const {data:G,error:e2}=await sb.rpc('rpt_advance',{p_date:to});if(e2)throw e2;const L=G.filter(x=>!br||x.branch_code===br);const S={n:0,op:0,tp:0,dd:0,pos:0,neg:0,low:0};
     L.forEach(x=>{S.n+=+x.n;S.op+=+x.opening;S.tp+=+x.topup;S.dd+=+x.deducted;S.pos+=+x.pos;S.neg+=+x.neg;S.low+=+x.low_n});const ctl=S.op+S.tp-S.dd,ind=S.pos+S.neg,ok=Math.abs(ctl-ind)<0.005;
     out.innerHTML=`<h3>คุมยอดเงินสงเคราะห์ล่วงหน้า ณ ${thDate(to)}</h3><div class="kpi"><div><span class="muted">ยอดยกมา</span><b>${baht(S.op)}</b></div><div><span class="muted">+ รับเติมล่วงหน้า</span><b>${baht(S.tp)}</b></div>
@@ -667,8 +668,31 @@ function payoutDialog(p){
   <label style="max-width:180px">วันที่จ่าย<input type="date" id="pd" required value="${todayISO()}" max="${todayISO()}"></label></div>
   <div class="row" style="margin-top:12px"><button class="pri">บันทึก</button><button type="button" onclick="closeDlg()">ยกเลิก</button></div><div class="err" id="px"></div></form>`);
   $('#pf').onsubmit=async e=>{e.preventDefault();
-    const {error}=await sb.from('payouts').insert({death_id:p.death_id,installment:p.installment,gross:p.gross,admin_fee:p.admin_fee,net:p.net,due_date:p.due_date,paid_date:$('#pd').value,beneficiary_name:$('#pn').value.trim(),relation:$('#pr').value.trim()||null});
-    if(error){$('#px').textContent=/unique|duplicate/.test(error.message)?'งวดนี้บันทึกจ่ายไปแล้ว':error.message;return}closeDlg();renderReport();};
+    const {data:np,error}=await sb.from('payouts').insert({death_id:p.death_id,installment:p.installment,gross:p.gross,admin_fee:p.admin_fee,net:p.net,due_date:p.due_date,paid_date:$('#pd').value,beneficiary_name:$('#pn').value.trim(),relation:$('#pr').value.trim()||null}).select('id').single();
+    if(error){$('#px').textContent=/unique|duplicate/.test(error.message)?'งวดนี้บันทึกจ่ายไปแล้ว':error.message;return}
+    openDlg(`<h2>บันทึกจ่ายแล้ว</h2><p>จ่ายสุทธิ ${baht(p.net)} บาท แก่ ${esc($('#pn').value)}</p><div class="row"><button class="pri" id="pvp">พิมพ์ใบสำคัญจ่าย</button><button type="button" onclick="closeDlg()">ปิด</button></div>`);
+    $('#pvp').onclick=()=>printPayout(np.id);renderReport();};
+}
+async function printPayout(id){
+  const {data:p,error}=await sb.from('payouts').select('*,deaths(case_no,case_year,death_date,members(reg_no,prefix,first_name,last_name,group_code),cycle_deaths(cycles(ym,status,rules_snapshot)))').eq('id',id).single();
+  if(error){alert(error.message);return}
+  const d=p.deaths||{},m=d.members||{},c=(d.cycle_deaths||[]).map(x=>x.cycles).find(x=>x&&x.status!=='void')||{},pct=c.rules_snapshot?c.rules_snapshot.admin_pct:'';
+  const no=`${d.case_no}/${Number(d.case_year)+543}-${p.installment}`,g=GROUPS.find(x=>x.code===m.group_code)||{};
+  const sig=t=>`<div style="flex:1;text-align:center;margin-top:14px">ลงชื่อ ................................<br>(................................)<br>${t}</div>`;
+  const copy=lbl=>`<div style="font-size:12.5px;line-height:1.45;position:relative">
+   <div style="position:absolute;right:0;top:0;border:1px solid #333;padding:0 8px;font-size:11px">${lbl}</div>
+   <div style="text-align:center"><b style="font-size:16px">${ORG_NAME}</b><br><b style="font-size:15px">ใบสำคัญจ่ายเงินสงเคราะห์</b></div>
+   <div style="display:flex;justify-content:space-between;margin-top:4px"><span>เลขที่ <b>${esc(no)}</b></span><span>วันที่จ่าย <b>${longDate(p.paid_date)}</b></span></div>
+   <div>จ่ายให้ <b>${esc(p.beneficiary_name||'')}</b> ความสัมพันธ์ ${esc(p.relation||'-')} กับผู้ถึงแก่กรรม <b>${esc(nameOf(m))}</b>
+   เลขทะเบียน ${esc(m.reg_no||'')} กลุ่ม ${esc(m.group_code||'')} สาขา${esc(brName(g.branch_code))} เลขศพ ${d.case_no}/${Number(d.case_year)+543} ถึงแก่กรรม ${longDate(d.death_date)}${c.ym?' ปิดงวด '+ymTh(c.ym):''}</div>
+   <table style="width:100%;border-collapse:collapse;margin-top:4px" border="1" cellpadding="3"><tr><th>รายการ</th><th style="width:150px">จำนวนเงิน (บาท)</th></tr>
+    <tr><td>เงินสงเคราะห์ที่เรียกเก็บได้ งวดที่ ${p.installment}</td><td style="text-align:right">${baht(p.gross)}</td></tr>
+    <tr><td>หัก ค่าใช้จ่ายในการดำเนินงานของสมาคม${pct!==''?' ร้อยละ '+pct:''} (ข้อบังคับ ข้อ 21)</td><td style="text-align:right">${baht(p.admin_fee)}</td></tr>
+    <tr><td><b>จ่ายสุทธิ</b> (${bahtText(p.net)})</td><td style="text-align:right"><b>${baht(p.net)}</b></td></tr></table>
+   <div style="margin-top:4px">จ่ายโดย ☐ เงินสด ☐ โอนเข้าบัญชี ธนาคาร/สหกรณ์ ............................ เลขที่ ............................ ☐ เช็ค เลขที่ ....................</div>
+   <div style="display:flex;gap:8px">${sig('ผู้รับเงิน')}${sig('ผู้จ่ายเงิน')}${sig('ผู้ตรวจสอบ')}</div>
+   <div style="display:flex;gap:8px">${sig('นายกสมาคม (ผู้อนุมัติ)')}${sig('กรรมการ')}${sig('กรรมการ')}</div></div>`;
+  printHtml(`${copy('ต้นฉบับ (สมาคมฯ)')}<div style="border-top:1px dashed #666;margin:14px 0 10px;text-align:center;font-size:10px;color:#666">ตัดตามรอยประ</div>${copy('สำเนา (ผู้รับเงิน)')}`);
 }
 
 /* ===== ทะเบียนตามแบบ: รายละเอียดสมาชิก ผู้รับเงิน ใบสมัคร ===== */
