@@ -156,11 +156,11 @@ async function pageMembers(){
    <label style="max-width:160px">กลุ่ม<select id="mg">${groupOpts(MF.g)}</select></label>
    <label style="max-width:170px">สถานะ<select id="ms"><option value="">ทุกสถานะ</option>${Object.entries(STATUS_TH).map(([k,v])=>`<option value="${k}" ${k===MF.st?'selected':''}>${v}</option>`).join('')}</select></label>
    <label style="max-width:170px;flex-direction:row;align-items:center;gap:6px"><input type="checkbox" id="mr" ${MF.rev?'checked':''}> เฉพาะที่ต้องตรวจ</label>
-   <button id="mx">ส่งออก CSV</button></div>
+   <button id="mx">ส่งออก CSV</button>${can('admin','approver','cashier')?'<button class="pri" id="mnew">รับใบสมัครสมาชิกใหม่</button>':''}</div>
    <div id="mlist" style="margin-top:12px"></div></div>`;
   const go=()=>{MF={q:$('#mq').value.trim(),g:$('#mg').value,st:$('#ms').value,rev:$('#mr').checked,page:0};loadMembers()};
   let t;$('#mq').oninput=()=>{clearTimeout(t);t=setTimeout(go,350)};$('#mg').onchange=go;$('#ms').onchange=go;$('#mr').onchange=go;
-  $('#mx').onclick=exportMembers;
+  $('#mx').onclick=exportMembers;if($('#mnew'))$('#mnew').onclick=newMember;
   loadKpi();loadMembers();
 }
 function memberQuery(sel='*',opts){let q=sb.from('v_member_balance').select(sel,opts);
@@ -168,9 +168,10 @@ function memberQuery(sel='*',opts){let q=sb.from('v_member_balance').select(sel,
   if(MF.q){const s=MF.q.replace(/[,()]/g,' ');q=/^\d+$/.test(s)?q.eq('reg_no',s):q.or(`first_name.ilike.%${s}%,last_name.ilike.%${s}%`);}
   return q;}
 async function loadKpi(){
-  const [all,act]=await Promise.all([sb.from('members').select('*',{count:'exact',head:true}),sb.from('members').select('*',{count:'exact',head:true}).eq('status','active')]);
+  const [all,act,pen]=await Promise.all([sb.from('members').select('id',{count:'exact',head:true}),sb.from('members').select('id',{count:'exact',head:true}).eq('status','active'),sb.from('members').select('id',{count:'exact',head:true}).eq('status','pending')]);
   $('#kpi').innerHTML=`<div><span class="muted">สมาชิกทั้งหมด</span><b>${(all.count||0).toLocaleString()}</b></div>
   <div><span class="muted">สถานะปกติ</span><b>${(act.count||0).toLocaleString()}</b></div>
+  <div><span class="muted">ใบสมัครรออนุมัติ</span><b>${(pen.count||0).toLocaleString()}</b></div>
   <div><span class="muted">กลุ่ม</span><b>${GROUPS.length}</b></div>`;
 }
 async function loadMembers(){
@@ -192,25 +193,6 @@ async function exportMembers(){
   const csv=[h,...rows.map(r=>[r.group_code,r.reg_no,r.prefix,r.first_name,r.last_name,STATUS_TH[r.status],r.opening_advance,r.topup,r.deducted,r.advance_now,r.arrears_carried,r.annual_fee_2569,r.needs_review])].map(r=>r.map(v=>`"${String(v??'').replace(/"/g,'""')}"`).join(',')).join('\n');
   const a=document.createElement('a');a.href=URL.createObjectURL(new Blob(['﻿'+csv],{type:'text/csv'}));a.download='members.csv';a.click();
 }
-async function memberDetail(id){
-  const [{data:m},{data:lines},{data:ob}]=await Promise.all([
-    sb.from('v_member_balance').select('*').eq('id',id).single(),
-    sb.from('receipt_lines').select('amount,kind,receipt_batches(receipt_no,received_on,reverses)').eq('member_id',id),
-    sb.from('opening_balances').select('as_of,is_trial,legacy_monthly').eq('member_id',id).order('as_of',{ascending:false}).limit(1)]);
-  const lm=(ob&&ob[0]&&ob[0].legacy_monthly)||{};const edit=can('admin','approver');
-  openDlg(`<h2>${esc(nameOf(m))}</h2><p class="muted">กลุ่ม ${esc(m.group_code)} · เลขทะเบียน ${esc(m.reg_no)}</p>
-  ${m.needs_review?`<div class="notice">ต้องตรวจ: ${esc(m.needs_review)}</div>`:''}
-  <div class="kpi"><div><span class="muted">ล่วงหน้ายกมา${m.is_trial?' (ทดลอง)':''}</span><b>${baht(m.opening_advance)}</b></div><div><span class="muted">เติมเงินในระบบ</span><b>${baht(m.topup)}</b></div><div><span class="muted">ล่วงหน้าคงเหลือ</span><b>${baht(m.advance_now)}</b></div><div><span class="muted">ค้างยกมา</span><b>${baht(m.arrears_carried)}</b></div></div>
-  ${edit?`<h3>แก้ไขข้อมูล</h3><div class="row"><label>คำนำ<input id="ep" value="${esc(m.prefix)}"></label><label>ชื่อ<input id="ef" value="${esc(m.first_name)}"></label><label>สกุล<input id="el" value="${esc(m.last_name)}"></label>
-   <label>สถานะ<select id="es">${Object.entries(STATUS_TH).map(([k,v])=>`<option value="${k}" ${k===m.status?'selected':''}>${v}</option>`).join('')}</select></label></div>
-   <div class="row" style="margin-top:8px"><label>หมายเหตุต้องตรวจ (ลบข้อความเมื่อตรวจแล้ว)<input id="er" value="${esc(m.needs_review)}"></label><button class="pri" id="esave">บันทึก</button></div><div id="emsg"></div>`:''}
-  <h3>ยอดรายเดือนจาก Sheet (อ้างอิง)</h3><p class="muted">${Object.entries(lm).map(([k,v])=>`${k}: ${baht(v)}`).join(' · ')||'ไม่มี'}</p>
-  <h3>รายการรับเงินในระบบ</h3>${lines&&lines.length?`<table><tr><th>ใบเสร็จ</th><th>วันที่</th><th>ประเภท</th><th class="n">จำนวน</th></tr>${lines.map(l=>`<tr><td>${esc(l.receipt_batches.receipt_no)}</td><td>${thDate(l.receipt_batches.received_on)}</td><td>${KIND_TH[l.kind]}${l.receipt_batches.reverses?' (ยกเลิก)':''}</td><td class="n">${baht(l.amount)}</td></tr>`).join('')}</table>`:'<p class="muted">ยังไม่มี</p>'}
-  <div class="row" style="margin-top:12px"><button onclick="closeDlg()">ปิด</button></div>`);
-  if(edit)$('#esave').onclick=async()=>{const {error}=await sb.from('members').update({prefix:$('#ep').value.trim()||null,first_name:$('#ef').value.trim(),last_name:$('#el').value.trim()||null,status:$('#es').value,needs_review:$('#er').value.trim()||null}).eq('id',id);
-    $('#emsg').innerHTML=error?`<p class="err">${esc(error.message)}</p>`:'<p class="ok">บันทึกแล้ว</p>';if(!error)loadMembers();};
-}
-
 /* ===== รับเงินรายกลุ่ม ===== */
 let RCV={g:'',rows:[]};
 async function pageReceive(){
@@ -498,7 +480,8 @@ async function loadRecon(){
 /* ===== รายงาน ===== */
 const REPORTS=[
  ['r1','1. ทะเบียนคุมสมาชิกรายสาขา'],['r2','2. ปิดงวดรายศพ แยกบัญชีค่าจัดการ/กองทุนสงเคราะห์'],['r3','3. คุมยอดเงินสงเคราะห์ล่วงหน้า รายกลุ่ม'],
- ['r7','4. เงินล่วงหน้าคงเหลือรายคน'],['r4','5. สมาชิกเงินล่วงหน้าต่ำกว่าเกณฑ์ / ค้างชำระ'],['r5','6. การจ่ายเงินสงเคราะห์ทายาท'],['r6','7. สรุปรับเงินรายกลุ่ม']];
+ ['r7','4. เงินล่วงหน้าคงเหลือรายคน'],['r4','5. สมาชิกเงินล่วงหน้าต่ำกว่าเกณฑ์ / ค้างชำระ'],['r5','6. การจ่ายเงินสงเคราะห์ทายาท'],['r6','7. สรุปรับเงินรายกลุ่ม'],
+ ['r8','ส่งนายทะเบียน: ทะเบียนส่วนที่เปลี่ยนแปลงรายไตรมาส (มาตรา 36)'],['r10','ส่งนายทะเบียน: เงินสดในมือและเงินฝาก ณ 30 มิ.ย. (มาตรา 37)'],['r9','ความครบถ้วนของข้อมูลทะเบียน']];
 let RPT={r:'r1',ym:'',br:'',g:''};
 async function pageReports(){
   RPT.ym=RPT.ym||curYm();
@@ -510,12 +493,13 @@ async function pageReports(){
    <button class="pri" id="rpgo">แสดง</button></div>
    <div class="notice" style="margin-top:10px">ยอดเงินในระบบเป็นยอดทดลองจาก Google Sheet (ณ 30 พ.ย. 69) จนกว่าจะนำเข้ายอดยกมาหลังปิดบัญชี 31 ธ.ค. 69</div>
    <div id="rpout" style="margin-top:8px"></div></div>`;
-  const sync=()=>{RPT={r:$('#rpt').value,ym:$('#rpm').value,br:$('#rpb').value,g:$('#rpg').value};$('#rpgw').style.display=['r7','r4'].includes(RPT.r)?'':'none';};
+  const sync=()=>{RPT={r:$('#rpt').value,ym:$('#rpm').value,br:$('#rpb').value,g:$('#rpg').value};$('#rpgw').style.display=['r7','r4','r8'].includes(RPT.r)?'':'none';};
   ['#rpt','#rpm','#rpb','#rpg'].forEach(s=>$(s).onchange=()=>{sync();renderReport()});$('#rpgo').onclick=()=>{sync();renderReport()};sync();renderReport();
 }
 async function renderReport(){
   const {r,ym,br,g}=RPT,from=ym+'-01',to=lastDay(ym),out=$('#rpout');out.innerHTML='<p class="muted">กำลังโหลด...</p>';
   try{
+  if(['r8','r9','r10'].includes(r)){await reportRegistrar(r,ym,br,g,out);return;}
   if(r==='r1'){const {data,error}=await sb.rpc('rpt_register',{p_ym:ym});if(error)throw error;const L=data.filter(x=>!br||x.branch_code===br);const F=[0,0,0,0,0,0,0];
     out.innerHTML=`<h3>ทะเบียนคุมสมาชิก เดือน ${ymTh(ym)}</h3><p class="muted">ข้อมูลนำเข้าจาก Sheet ไม่มีวันที่เข้าเป็นสมาชิกและวันที่พ้นสภาพ จึงนับสมาชิกที่พ้นสภาพแล้วเป็นยอดสะสม สมาชิกใหม่และผู้พ้นสภาพที่บันทึกในระบบต่อจากนี้จะมีวันที่</p>`+
      tbl('r1tab',[['สาขา'],['ยกมาต้นเดือน',1],['เข้าใหม่',1],['เสียชีวิต',1],['พ้นสภาพ',1],['คงเหลือสิ้นเดือน',1],['รออนุมัติ',1],['พ้นสภาพ/เสียชีวิต (สะสมจากข้อมูลเดิม)',1]],
@@ -581,6 +565,115 @@ function payoutDialog(p){
   $('#pf').onsubmit=async e=>{e.preventDefault();
     const {error}=await sb.from('payouts').insert({death_id:p.death_id,installment:p.installment,gross:p.gross,admin_fee:p.admin_fee,net:p.net,due_date:p.due_date,paid_date:$('#pd').value,beneficiary_name:$('#pn').value.trim(),relation:$('#pr').value.trim()||null});
     if(error){$('#px').textContent=/unique|duplicate/.test(error.message)?'งวดนี้บันทึกจ่ายไปแล้ว':error.message;return}closeDlg();renderReport();};
+}
+
+/* ===== ทะเบียนตามแบบ: รายละเอียดสมาชิก ผู้รับเงิน ใบสมัคร ===== */
+const PRIV_ROLES=['admin','approver','cashier'];
+const thAge=b=>{if(!b)return'';const d=new Date(b),t=new Date();let a=t.getFullYear()-d.getFullYear();if(t<new Date(t.getFullYear(),d.getMonth(),d.getDate()))a--;return a+' ปี'};
+const nidOk=s=>{if(!/^\d{13}$/.test(s))return false;let x=0;for(let i=0;i<12;i++)x+=+s[i]*(13-i);return (11-x%11)%10===+s[12]};
+async function memberDetail(id){
+  const canPriv=can(...PRIV_ROLES),edit=can('admin','approver');
+  const [{data:m},{data:mm0},{data:lines},{data:ob},{data:bens},pv]=await Promise.all([
+    sb.from('v_member_balance').select('*').eq('id',id).single(),
+    sb.from('members').select('gender,coop_member_no,join_date,applied_on,left_date,left_reason,left_resolution,death_date').eq('id',id).single(),
+    sb.from('receipt_lines').select('amount,kind,receipt_batches(receipt_no,received_on,reverses)').eq('member_id',id),
+    sb.from('opening_balances').select('as_of,is_trial,legacy_monthly').eq('member_id',id).order('as_of',{ascending:false}).limit(1),
+    sb.from('beneficiaries').select('*').eq('member_id',id).order('priority'),
+    canPriv?sb.from('member_private').select('*').eq('member_id',id).maybeSingle():Promise.resolve({data:null})]);
+  const p=pv.data||{},mm=mm0||{},lm=(ob&&ob[0]&&ob[0].legacy_monthly)||{};
+  openDlg(`<h2>${esc(nameOf(m))} <span class="tag ${m.status==='active'?'':m.status==='pending'?'w':'b'}">${STATUS_TH[m.status]}</span></h2><p class="muted">กลุ่ม ${esc(m.group_code)} · เลขทะเบียน ${esc(m.reg_no)}${mm.join_date?' · เป็นสมาชิกตั้งแต่ '+thDate(mm.join_date):''}${mm.left_date?' · พ้นสภาพ '+thDate(mm.left_date):''}</p>
+  ${m.needs_review?`<div class="notice">ต้องตรวจ: ${esc(m.needs_review)}</div>`:''}
+  ${m.status==='pending'&&edit?`<div class="notice">ใบสมัครรออนุมัติ${mm.applied_on?' (ยื่น '+thDate(mm.applied_on)+')':''} <label style="display:inline-flex;margin:0 8px">วันที่เป็นสมาชิก<input type="date" id="ajd" value="${todayISO()}"></label><button class="pri" id="aok">อนุมัติเป็นสมาชิก</button></div>`:''}
+  <div class="kpi"><div><span class="muted">ล่วงหน้ายกมา${m.is_trial?' (ทดลอง)':''}</span><b>${baht(m.opening_advance)}</b></div><div><span class="muted">เติมเงินในระบบ</span><b>${baht(m.topup)}</b></div><div><span class="muted">ล่วงหน้าคงเหลือ</span><b>${baht(m.advance_now)}</b></div><div><span class="muted">ใบแจ้งยอดค้าง</span><b>${baht(m.notice_due)}</b></div><div><span class="muted">ค้างยกมา (Sheet)</span><b>${baht(m.arrears_carried)}</b></div></div>
+  <h3>ข้อมูลทะเบียน</h3>
+  <div class="row"><label>คำนำ<input id="ep" value="${esc(m.prefix)}" ${edit?'':'disabled'}></label><label>ชื่อ<input id="ef" value="${esc(m.first_name)}" ${edit?'':'disabled'}></label><label>สกุล<input id="el" value="${esc(m.last_name)}" ${edit?'':'disabled'}></label>
+   <label style="max-width:110px">เพศ<select id="eg" ${edit?'':'disabled'}><option value=""></option>${['ชาย','หญิง'].map(x=>`<option ${x===mm.gender?'selected':''}>${x}</option>`).join('')}</select></label>
+   <label style="max-width:160px">เลขสมาชิกสหกรณ์<input id="ec" value="${esc(mm.coop_member_no)}" ${edit?'':'disabled'}></label></div>
+  ${canPriv?`<div class="row" style="margin-top:8px"><label style="max-width:190px">เลขประจำตัวประชาชน<input id="pn" inputmode="numeric" maxlength="13" value="${esc(p.national_id)}"></label>
+   <label style="max-width:170px">วันเกิด ${p.birth_date?'('+thAge(p.birth_date)+')':''}<input type="date" id="pb" value="${esc(p.birth_date)}"></label><label style="max-width:170px">โทรศัพท์<input id="pt" value="${esc(p.phone)}"></label></div>
+   <label style="margin-top:8px">ที่อยู่<input id="pa" value="${esc(p.address)}"></label>`:'<p class="muted">ข้อมูลส่วนบุคคล (เลขบัตร วันเกิด ที่อยู่) ดูได้เฉพาะเจ้าหน้าที่ผู้ปฏิบัติงาน</p>'}
+  ${edit?`<div class="row" style="margin-top:8px"><label style="max-width:170px">สถานะ<select id="es">${Object.entries(STATUS_TH).filter(([k])=>k!=='deceased'||m.status==='deceased').map(([k,v])=>`<option value="${k}" ${k===m.status?'selected':''}>${v}</option>`).join('')}</select></label>
+   <span id="leftw" class="row" style="flex:3;${['resigned','terminated'].includes(m.status)?'':'display:none'}"><label style="max-width:170px">วันที่พ้นสภาพ<input type="date" id="eld" value="${esc(mm.left_date||todayISO())}"></label><label>เหตุ<input id="elr" value="${esc(mm.left_reason)}" placeholder="เช่น ลาออก, ขาดส่งเงิน"></label><label>เลขมติกรรมการ (ข้อ 15)<input id="elm" value="${esc(mm.left_resolution)}"></label></span></div>
+   <label style="margin-top:8px">หมายเหตุต้องตรวจ (ลบข้อความเมื่อตรวจแล้ว)<input id="er" value="${esc(m.needs_review)}"></label>`:''}
+  ${canPriv?`<div class="row" style="margin-top:8px"><button class="pri" id="esave">บันทึกข้อมูลทะเบียน</button></div>`:''}<div id="emsg"></div>
+  <h3>ผู้รับเงินสงเคราะห์ (เรียงตามลำดับสิทธิ ข้อ 22)</h3>
+  ${bens&&bens.length?`<table><tr><th>ลำดับ</th><th>ชื่อ-สกุล</th><th>ความสัมพันธ์</th><th>โทรศัพท์</th><th></th></tr>${bens.map(b=>`<tr><td>${b.priority}</td><td>${esc(b.full_name)}</td><td>${esc(b.relation)}</td><td>${esc(b.phone)}</td><td>${edit?`<button class="bad" data-bdel="${b.id}">ลบ</button>`:''}</td></tr>`).join('')}</table>`:'<p class="muted">ยังไม่ได้ระบุ</p>'}
+  ${canPriv?`<div class="row" style="margin-top:6px"><label style="max-width:80px">ลำดับ<input id="bp" type="number" min="1" value="${(bens||[]).length+1}"></label><label>ชื่อ-สกุลผู้รับเงิน<input id="bn"></label>
+   <label style="max-width:160px">ความสัมพันธ์<select id="br">${['คู่สมรส','บุตร','บิดา','มารดา','ผู้อุปการะ','อื่น ๆ'].map(x=>`<option>${x}</option>`).join('')}</select></label><label style="max-width:150px">โทรศัพท์<input id="bt"></label><button id="badd">เพิ่มผู้รับเงิน</button></div><div id="bmsg"></div>`:''}
+  <h3>ยอดรายเดือนจาก Sheet (อ้างอิง)</h3><p class="muted">${Object.entries(lm).map(([k,v])=>`${k}: ${baht(v)}`).join(' · ')||'ไม่มี'}</p>
+  <h3>รายการรับเงินในระบบ</h3>${lines&&lines.length?`<table><tr><th>ใบเสร็จ</th><th>วันที่</th><th>ประเภท</th><th class="n">จำนวน</th></tr>${lines.map(l=>`<tr><td>${esc(l.receipt_batches.receipt_no)}</td><td>${thDate(l.receipt_batches.received_on)}</td><td>${KIND_TH[l.kind]}${l.receipt_batches.reverses?' (ยกเลิก)':''}</td><td class="n">${baht(l.amount)}</td></tr>`).join('')}</table>`:'<p class="muted">ยังไม่มี</p>'}
+  <div class="row" style="margin-top:12px"><button onclick="closeDlg()">ปิด</button></div>`);
+  const msg=(el,t,ok)=>$(el).innerHTML=`<p class="${ok?'ok':'err'}">${esc(t)}</p>`;
+  if($('#es'))$('#es').onchange=()=>{$('#leftw').style.display=['resigned','terminated'].includes($('#es').value)?'':'none'};
+  if($('#aok'))$('#aok').onclick=async()=>{const {error}=await sb.from('members').update({status:'active',join_date:$('#ajd').value}).eq('id',id);if(error)return msg('#emsg',error.message);memberDetail(id);loadMembers();loadKpi();};
+  if($('#esave'))$('#esave').onclick=async()=>{
+    if(canPriv){const nid=$('#pn').value.trim();if(nid&&!nidOk(nid))return msg('#emsg','เลขประจำตัวประชาชนไม่ถูกต้อง (13 หลัก ตรวจหลักสุดท้ายไม่ผ่าน)');
+      const {error:e1}=await sb.from('member_private').upsert({member_id:id,national_id:nid||null,birth_date:$('#pb').value||null,address:$('#pa').value.trim()||null,phone:$('#pt').value.trim()||null},{onConflict:'member_id'});
+      if(e1)return msg('#emsg',e1.message);}
+    if(edit){const st=$('#es').value,left=['resigned','terminated'].includes(st);
+      if(st==='terminated'&&!$('#elm').value.trim())return msg('#emsg','การให้พ้นสภาพต้องระบุเลขมติกรรมการ (ข้อ 15)');
+      const {error}=await sb.from('members').update({prefix:$('#ep').value.trim()||null,first_name:$('#ef').value.trim(),last_name:$('#el').value.trim()||null,gender:$('#eg').value||null,coop_member_no:$('#ec').value.trim()||null,
+        status:st,needs_review:$('#er').value.trim()||null,left_date:left?$('#eld').value||null:null,left_reason:left?$('#elr').value.trim()||null:null,left_resolution:left?$('#elm').value.trim()||null:null}).eq('id',id);
+      if(error)return msg('#emsg',error.message);}
+    msg('#emsg','บันทึกแล้ว',1);loadMembers();};
+  if($('#badd'))$('#badd').onclick=async()=>{if(!$('#bn').value.trim())return msg('#bmsg','กรอกชื่อผู้รับเงิน');
+    const {error}=await sb.from('beneficiaries').insert({member_id:id,priority:Number($('#bp').value)||1,full_name:$('#bn').value.trim(),relation:$('#br').value,phone:$('#bt').value.trim()||null});
+    if(error)return msg('#bmsg',error.message);memberDetail(id);};
+  document.querySelectorAll('#dlgBody [data-bdel]').forEach(b=>b.onclick=async()=>{if(!confirm('ลบผู้รับเงินรายนี้?'))return;const {error}=await sb.from('beneficiaries').delete().eq('id',b.dataset.bdel);if(error)alert(error.message);memberDetail(id);});
+}
+async function newMember(){
+  const {data:next}=await sb.rpc('next_reg_no');
+  openDlg(`<h2>รับใบสมัครสมาชิกใหม่</h2><p class="muted">บันทึกแล้วสถานะเป็น "รออนุมัติ" จนกว่าผู้ดูแลหรือคนอนุมัติจะอนุมัติตามมติกรรมการ ค่าสมัครและเงินล่วงหน้าแรกเข้ารับที่หน้า "รับเงิน"</p>
+  <form id="nf"><div class="row"><label style="max-width:140px">กลุ่ม<select id="ng" required>${groupOpts('',false)}</select></label><label style="max-width:150px">เลขทะเบียน<input id="nr" required value="${esc(next||'')}"></label>
+   <label style="max-width:170px">วันที่ยื่นใบสมัคร<input type="date" id="na" value="${todayISO()}"></label><label style="max-width:160px">เลขสมาชิกสหกรณ์<input id="nc"></label></div>
+  <div class="row" style="margin-top:8px"><label style="max-width:110px">คำนำ<select id="np">${['นาย','นาง','นางสาว'].map(x=>`<option>${x}</option>`).join('')}</select></label><label>ชื่อ<input id="nfn" required></label><label>สกุล<input id="nln" required></label>
+   <label style="max-width:110px">เพศ<select id="nge"><option>ชาย</option><option>หญิง</option></select></label></div>
+  <div class="row" style="margin-top:8px"><label style="max-width:190px">เลขประจำตัวประชาชน<input id="nid" inputmode="numeric" maxlength="13" required></label><label style="max-width:170px">วันเกิด<input type="date" id="nb" required></label><label style="max-width:170px">โทรศัพท์<input id="nt"></label></div>
+  <label style="margin-top:8px">ที่อยู่<input id="nad" required></label>
+  <h3>ผู้รับเงินสงเคราะห์</h3>${[1,2,3].map(i=>`<div class="row" style="margin-top:4px"><label style="max-width:60px">ลำดับ<input value="${i}" disabled></label><label>ชื่อ-สกุล<input id="bn${i}" ${i===1?'required':''}></label>
+   <label style="max-width:160px">ความสัมพันธ์<select id="br${i}">${['คู่สมรส','บุตร','บิดา','มารดา','ผู้อุปการะ','อื่น ๆ'].map(x=>`<option>${x}</option>`).join('')}</select></label></div>`).join('')}
+  <div class="row" style="margin-top:12px"><button class="pri">บันทึกใบสมัคร</button><button type="button" onclick="closeDlg()">ยกเลิก</button></div><div class="err" id="nx"></div></form>`);
+  $('#nf').onsubmit=async e=>{e.preventDefault();const nid=$('#nid').value.trim();if(!nidOk(nid)){$('#nx').textContent='เลขประจำตัวประชาชนไม่ถูกต้อง';return}
+    const {data:dup}=await sb.from('member_private').select('member_id').eq('national_id',nid).limit(1);if(dup&&dup.length&&!confirm('เลขบัตรนี้มีในทะเบียนแล้ว ยืนยันบันทึกต่อ?'))return;
+    const {data:m,error}=await sb.from('members').insert({group_code:$('#ng').value,reg_no:$('#nr').value.trim(),prefix:$('#np').value,first_name:$('#nfn').value.trim(),last_name:$('#nln').value.trim(),gender:$('#nge').value,coop_member_no:$('#nc').value.trim()||null,applied_on:$('#na').value||null,status:'pending'}).select('id').single();
+    if(error){$('#nx').textContent=error.message;return}
+    const {error:e1}=await sb.from('member_private').insert({member_id:m.id,national_id:nid,birth_date:$('#nb').value,address:$('#nad').value.trim(),phone:$('#nt').value.trim()||null});
+    const bs=[1,2,3].filter(i=>$('#bn'+i).value.trim()).map(i=>({member_id:m.id,priority:i,full_name:$('#bn'+i).value.trim(),relation:$('#br'+i).value}));
+    const {error:e2}=bs.length?await sb.from('beneficiaries').insert(bs):{error:null};
+    if(e1||e2){$('#nx').textContent='บันทึกใบสมัครแล้ว แต่ข้อมูลบางส่วนไม่สำเร็จ: '+(e1||e2).message;return}
+    closeDlg();MF={q:'',g:'',st:'pending',rev:false,page:0};pageMembers();};
+}
+
+/* ===== รายงานส่งนายทะเบียน ===== */
+const quarterOf=ym=>{const [y,m]=ym.split('-').map(Number);const q=Math.ceil(m/3);const s=y+'-'+String(q*3-2).padStart(2,'0')+'-01',e=lastDay(y+'-'+String(q*3).padStart(2,'0'));return {q,y,s,e}};
+const addDaysISO=(s,n)=>{const d=new Date(s+'T00:00:00');d.setDate(d.getDate()+n);return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0')};
+async function reportRegistrar(r,ym,br,g,out){
+  if(r==='r8'){const Q=quarterOf(ym);const {data,error}=await sb.rpc('rpt_register_changes',{p_from:Q.s,p_to:Q.e});if(error)throw error;const L=data.filter(x=>(!br||x.branch_code===br)&&(!g||x.group_code===g));
+    const cnt=k=>L.filter(x=>x.change===k).length;const priv=can(...PRIV_ROLES);
+    out.innerHTML=`<h3>ทะเบียนสมาชิกส่วนที่เปลี่ยนแปลง ไตรมาส ${Q.q}/${Q.y+543} (${thDate(Q.s)} ถึง ${thDate(Q.e)})</h3>
+     <p class="muted">ส่งนายทะเบียนภายใน 30 วันหลังสิ้นไตรมาส คือภายใน <b>${thDate(addDaysISO(Q.e,30))}</b> (พ.ร.บ.การฌาปนกิจสงเคราะห์ มาตรา 36) · เข้าใหม่ ${cnt('เข้าใหม่')} · เสียชีวิต ${cnt('เสียชีวิต')} · ลาออก/พ้นสภาพ ${L.length-cnt('เข้าใหม่')-cnt('เสียชีวิต')} ราย
+     ${priv?'':'<br>บทบาทของคุณดูเลขบัตรและที่อยู่ไม่ได้ ให้ผู้ดูแลหรือเจ้าหน้าที่เป็นผู้พิมพ์รายงานนี้'}</p>`+
+     tbl('r8tab',[['ลำดับ'],['การเปลี่ยนแปลง'],['วันที่'],['เลขทะเบียน'],['ชื่อ-สกุล'],['เพศ'],['เลขประจำตัวประชาชน'],['วันเกิด / อายุ'],['ที่อยู่'],['กลุ่ม'],['ผู้รับเงิน'],['หมายเหตุ']],
+      L.map((x,i)=>[i+1,esc(x.change),thDate(x.change_date),esc(x.reg_no),esc(nameOf(x)),esc(x.gender),esc(x.national_id),x.birth_date?thDate(x.birth_date)+' ('+thAge(x.birth_date)+')':'',esc(x.address),esc(x.group_code),esc(x.beneficiaries),esc(x.detail)]));}
+  if(r==='r9'){const {data,error}=await sb.rpc('rpt_register_completeness');if(error)throw error;const L=data.filter(x=>!br||x.branch_code===br);const S={n:0,a:0,b:0,c:0,d:0,ok:0};
+    L.forEach(x=>{S.n+=+x.n;S.a+=+x.no_id;S.b+=+x.no_birth;S.c+=+x.no_address;S.d+=+x.no_beneficiary;S.ok+=+x.complete});
+    out.innerHTML=`<h3>ความครบถ้วนของข้อมูลทะเบียน (สมาชิกปกติ ถูกเตือน และรออนุมัติ)</h3><p class="muted">ข้อมูลจาก Sheet ไม่มีเลขบัตร วันเกิด ที่อยู่ และผู้รับเงิน ต้องเก็บเพิ่มจากใบสมัครเดิมหรือให้ผู้ประสานงานกลุ่มรวบรวม กรอกได้ที่หน้า "ทะเบียนสมาชิก" ปุ่ม "ดู"
+     ${can(...PRIV_ROLES)?'':'<br>บทบาทของคุณดูข้อมูลส่วนบุคคลไม่ได้ ตัวเลขช่องเลขบัตร/วันเกิด/ที่อยู่จึงขึ้นว่าขาดทั้งหมด'}</p>
+     <div class="kpi"><div><span class="muted">ข้อมูลครบ</span><b>${n0(S.ok)} / ${n0(S.n)}</b><span class="muted">${S.n?(S.ok/S.n*100).toFixed(1):0}%</span></div><div><span class="muted">ยังไม่มีผู้รับเงิน</span><b>${n0(S.d)}</b></div><div><span class="muted">ยังไม่มีเลขบัตร</span><b>${n0(S.a)}</b></div></div>`+
+     tbl('r9tab',[['กลุ่ม'],['สาขา'],['สมาชิก',1],['ไม่มีเลขบัตร',1],['ไม่มีวันเกิด',1],['ไม่มีที่อยู่',1],['ไม่มีผู้รับเงิน',1],['ครบแล้ว',1]],
+      L.map(x=>['กลุ่ม '+esc(x.group_code),esc(brName(x.branch_code)),n0(x.n),n0(x.no_id),n0(x.no_birth),n0(x.no_address),n0(x.no_beneficiary),n0(x.complete)]),['รวม','',n0(S.n),n0(S.a),n0(S.b),n0(S.c),n0(S.d),n0(S.ok)]);}
+  if(r==='r10'){const y=Number(ym.slice(0,4)),asOf=y+'-06-30',edit=can(...PRIV_ROLES);
+    const [{data:F,error},{data:A,error:e2}]=await Promise.all([sb.from('fund_balances').select('*').eq('as_of',asOf).order('account'),sb.rpc('rpt_advance',{p_date:asOf})]);if(error)throw error;if(e2)throw e2;
+    const adv=(A||[]).reduce((s,x)=>s+Number(x.net),0),tot=(F||[]).reduce((s,x)=>s+Number(x.amount),0);
+    out.innerHTML=`<h3>รายงานเงินสดในมือและเงินฝาก ณ ${thDate(asOf)}</h3><p class="muted">ส่งนายทะเบียนภายใน 30 วัน คือภายใน <b>${thDate(addDaysISO(asOf,30))}</b> (มาตรา 37) · เปลี่ยนปีได้จากช่อง "เดือน / งวด" · กรอกยอดตามสมุดบัญชีและเงินสดที่นับได้ ณ วันนั้น</p>`+
+     tbl('r10tab',[['บัญชี'],['ยอดเงิน',1],['หมายเหตุ']],(F||[]).map(x=>[esc(x.account),edit?`<input type="number" step="0.01" data-fid="${x.id}" value="${x.amount}" style="width:150px;text-align:right">`:baht(x.amount),esc(x.note)]),['รวม',baht(tot),''])+
+     (edit?`<div class="row" style="margin-top:8px"><label>บัญชี<input id="fa" list="facc" placeholder="เช่น เงินฝากออมทรัพย์สหกรณ์ เลขที่ ..."><datalist id="facc"><option>เงินสดในมือ</option><option>เงินฝากออมทรัพย์สหกรณ์</option><option>เงินฝากประจำสหกรณ์</option></datalist></label>
+      <label style="max-width:170px">ยอดเงิน<input type="number" step="0.01" id="fv"></label><label>หมายเหตุ<input id="fn"></label><button id="fadd">เพิ่ม</button></div><div id="fmsg"></div>`:'')+
+     `<h3>ตัวเลขประกอบจากระบบ ณ วันเดียวกัน</h3><div class="kpi"><div><span class="muted">เงินสงเคราะห์ล่วงหน้าของสมาชิก (สุทธิ)</span><b>${baht(adv)}</b></div><div><span class="muted">เงินสดและเงินฝากที่กรอก</span><b>${baht(tot)}</b></div></div>
+     <p class="muted">เงินฝากควรมากกว่าเงินล่วงหน้าของสมาชิก เพราะเป็นเงินที่สมาคมถือแทนสมาชิก ส่วนต่างคือเงินกองทุนค่าจัดการและเงินรอจ่ายทายาท</p>`;
+    const save=async(row)=>{const {error}=await sb.from('fund_balances').upsert(row,{onConflict:'as_of,account'});if(error)$('#fmsg').innerHTML=`<p class="err">${esc(error.message)}</p>`;else renderReport();};
+    if($('#fadd'))$('#fadd').onclick=()=>{if(!$('#fa').value.trim()||$('#fv').value==='')return;save({as_of:asOf,account:$('#fa').value.trim(),amount:Number($('#fv').value),note:$('#fn').value.trim()||null});};
+    out.querySelectorAll('input[data-fid]').forEach(i=>i.onchange=async()=>{const {error}=await sb.from('fund_balances').update({amount:Number(i.value)}).eq('id',i.dataset.fid);if(error)alert(error.message);renderReport();});}
 }
 
 /* ===== ผู้ใช้งานและสิทธิ์ ===== */
