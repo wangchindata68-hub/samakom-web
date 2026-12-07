@@ -617,15 +617,18 @@ async function renderReport(){
     else{let pays=[],collected=null;
       if(c){const ids=list.map(d=>d.death_id);if(ids.length){const {data:p}=await sb.from('payouts').select('*').in('death_id',ids);pays=p||[];}
         if(c.collect_method==='notice'){const lines=await fetchAll(()=>sb.from('receipt_lines').select('amount').eq('cycle_id',c.id).eq('kind','bill'));collected=lines.reduce((s,l)=>s+Number(l.amount),0);}}
+      let CC=null;if(c&&c.collect_method==='deduct'&&c.status==='approved'){const {data:cc,error:e3}=await sb.rpc('cycle_collection',{p_cycle:c.id});if(e3)throw e3;CC=new Map((cc||[]).map(x=>[x.death_id,x]));}
       const k=(c?c.totals.k:list.length)||1,pct=Number(j.admin_pct);
       const rows=list.map(d=>{let got=Number(d.got),note='';if(collected!=null){got=Math.floor(collected/k*100)/100;note=' (เก็บได้ถึงวันนี้)'}
-        const adm=Math.round(got*pct)/100,h1=Math.round((got-adm)*100)/100,left=Number(d.due)-got,h2=Math.round(left*(100-pct))/100;
+        const adm=Math.round(got*pct)/100,h1=Math.round((got-adm)*100)/100;let left=Number(d.due)-got,h2=Math.round(left*(100-pct))/100,a2=Math.round(left*pct)/100,info='',x=CC&&CC.get(d.death_id);
+        if(x){const extra=Number(x.got_now)-Number(x.got_close),out=Number(x.due)-Number(x.got_now);left=Math.round(extra*100)/100;a2=Math.round(left*pct)/100;h2=Math.round((left-a2)*100)/100;
+          info=`<br><span class="muted">เก็บเพิ่มหลังปิดงวด ${baht(extra)} · ยังค้าง ${baht(out)} (${n0(x.shortfall_members)} ราย)</span>`;}
         const p1=pays.find(p=>p.death_id===d.death_id&&p.installment===1),p2=pays.find(p=>p.death_id===d.death_id&&p.installment===2);
         const st=(p,inst,gross,adm2,net,due)=>p&&p.paid_date?`<span class="tag">จ่ายแล้ว ${thDate(p.paid_date)}</span>`:c&&c.status==='approved'&&can('admin','approver')&&net>0?`<button data-pay='${esc(JSON.stringify({death_id:d.death_id,installment:inst,gross,admin_fee:adm2,net,due_date:due,name:d.beneficiary_name||'',rel:d.beneficiary_relation||'',who:d.name}))}'>บันทึกจ่าย</button>`:'<span class="muted">รอ</span>';
         return [esc(d.reg_no),esc(d.name),esc([d.beneficiary_name,d.beneficiary_relation&&'('+d.beneficiary_relation+')'].filter(Boolean).join(' '))||'<span class="muted">ยังไม่ระบุ</span>',
-          baht(h1)+note,thDate(d.pay1),st(p1,1,got,adm,h1,d.pay1),baht(h2),thDate(d.pay2),st(p2,2,left,Math.round(left*pct)/100,h2,d.pay2)];});
-      out.innerHTML=`<h3>การจ่ายเงินสงเคราะห์ทายาท งวด ${ymTh(ym)}</h3>${head}<p class="muted">ผู้รับเงินตามลำดับสิทธิ ข้อ 22 · งวด 2 = ยอดที่ยังเก็บไม่ได้ หักค่าจัดการแล้ว (ประมาณ)</p>`+
-        tbl('r5tab',[['เลขทะเบียน'],['ผู้เสียชีวิต'],['ผู้รับเงิน'],['งวด 1 (สุทธิ)',1],['กำหนดจ่าย'],['สถานะงวด 1'],['งวด 2 (ประมาณ)',1],['กำหนดจ่าย'],['สถานะงวด 2']],rows);
+          baht(h1)+note,thDate(d.pay1),st(p1,1,got,adm,h1,d.pay1),(p2&&x?baht(p2.net):baht(h2))+(p2&&x&&left>Number(p2.gross)+0.004?`<br><span class="tag w">เก็บได้หลังจ่ายงวด 2 อีก ${baht(left-Number(p2.gross))}</span>`:'')+info,thDate(d.pay2),st(p2,2,left,a2,h2,d.pay2)];});
+      out.innerHTML=`<h3>การจ่ายเงินสงเคราะห์ทายาท งวด ${ymTh(ym)}</h3>${head}<p class="muted">ผู้รับเงินตามลำดับสิทธิ ข้อ 22 · ${CC?'งวด 2 = เงินที่สมาชิกซึ่งค้าง ณ วันปิดงวดมาชำระภายหลัง (เติมเงินล่วงหน้าแล้วระบบนำไปชดเชยยอดติดลบของงวดเก่าก่อน) นับถึงวันนี้ หักค่าจัดการแล้ว':'งวด 2 = ยอดที่ยังเก็บไม่ได้ หักค่าจัดการแล้ว (ประมาณ)'}</p>`+
+        tbl('r5tab',[['เลขทะเบียน'],['ผู้เสียชีวิต'],['ผู้รับเงิน'],['งวด 1 (สุทธิ)',1],['กำหนดจ่าย'],['สถานะงวด 1'],[CC?'งวด 2 (สุทธิ ถึงวันนี้)':'งวด 2 (ประมาณ)',1],['กำหนดจ่าย'],['สถานะงวด 2']],rows);
       out.querySelectorAll('button[data-pay]').forEach(b=>b.onclick=()=>payoutDialog(JSON.parse(b.dataset.pay)));}}
   if(r==='r3'){const {data:G,error:e2}=await sb.rpc('rpt_advance',{p_date:to});if(e2)throw e2;const L=G.filter(x=>!br||x.branch_code===br);const S={n:0,op:0,tp:0,dd:0,pos:0,neg:0,low:0};
     L.forEach(x=>{S.n+=+x.n;S.op+=+x.opening;S.tp+=+x.topup;S.dd+=+x.deducted;S.pos+=+x.pos;S.neg+=+x.neg;S.low+=+x.low_n});const ctl=S.op+S.tp-S.dd,ind=S.pos+S.neg,ok=Math.abs(ctl-ind)<0.005;
