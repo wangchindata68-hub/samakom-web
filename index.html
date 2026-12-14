@@ -4,6 +4,9 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>ระบบสมาคมฌาปนกิจสงเคราะห์</title>
+<link rel="icon" type="image/png" sizes="32x32" href="favicon-32.png">
+<link rel="icon" type="image/png" sizes="192x192" href="icon-192.png">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Sarabun:wght@400;600;700&display=swap" rel="stylesheet">
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
@@ -11,7 +14,7 @@
 :root{--bg:#f5f6f4;--card:#fff;--ink:#1f2a24;--muted:#66706a;--line:#dfe3dd;--pri:#1f6f4a;--pri2:#e7f2ec;--warn:#9a6200;--warnbg:#fff4dc;--bad:#b42318;--badbg:#fdecea}
 *{box-sizing:border-box}body{margin:0;font-family:Sarabun,system-ui,sans-serif;background:var(--bg);color:var(--ink);font-size:15px}
 header{background:var(--pri);color:#fff;padding:10px 18px;display:flex;align-items:center;gap:14px;flex-wrap:wrap}
-header h1{font-size:17px;margin:0;font-weight:700}header .sp{flex:1}header button{background:transparent;color:#fff;border:1px solid #ffffff80}
+header h1{font-size:17px;margin:0;font-weight:700;display:flex;align-items:center;gap:10px}header h1 img{width:38px;height:38px;border-radius:50%}header .sp{flex:1}header button{background:transparent;color:#fff;border:1px solid #ffffff80}
 nav{display:flex;gap:4px;padding:8px 14px;background:#fff;border-bottom:1px solid var(--line);flex-wrap:wrap}
 nav button{background:transparent;border:none;padding:8px 12px;border-radius:8px;color:var(--muted);font-weight:600}
 nav button.on{background:var(--pri2);color:var(--pri)}
@@ -92,7 +95,7 @@ function bahtText(n){n=Math.round(Math.abs(n)*100);const d=['ศูนย์','�
 
 /* ===== ล็อกอิน ===== */
 function renderLogin(msg){
-  $('#app').innerHTML=`<div class="login"><div class="card"><h2>${ORG_NAME}</h2>
+  $('#app').innerHTML=`<div class="login"><div class="card"><div style="text-align:center"><img src="logo.png" alt="โลโก้" style="width:110px;height:110px;border-radius:50%"></div><h2>${ORG_NAME}</h2>
   <p class="muted" style="text-align:center;margin-top:-4px">เข้าสู่ระบบสำหรับเจ้าหน้าที่</p>
   <form id="lf"><label>ชื่อผู้ใช้<input id="lu" autocomplete="username" required></label><br>
   <label>รหัสผ่าน<input id="lp" type="password" autocomplete="current-password" required></label><br>
@@ -129,7 +132,7 @@ async function start(){
   shell();
 }
 function shell(){
-  $('#app').innerHTML=`<header><h1>${ORG_NAME}</h1><span class="sp"></span>
+  $('#app').innerHTML=`<header><h1><img src="logo.png" alt="">${ORG_NAME}</h1><span class="sp"></span>
   <span>${esc(ME.full_name)} · ${ROLE_TH[ME.role]}</span><button id="pw">เปลี่ยนรหัสผ่าน</button><button id="lo">ออกจากระบบ</button></header>
   <nav>${TABS.filter(t=>t.roles.includes(ME.role)).map(t=>`<button data-t="${t.k}" class="${t.k===TAB?'on':''}">${t.l}</button>`).join('')}</nav>
   <main id="main"></main>`;
@@ -268,7 +271,7 @@ async function loadReceipts(){
 async function showReceipt(id){
   const [{data:r},{data:lines}]=await Promise.all([sb.from('v_receipts').select('*').eq('id',id).single(),
     sb.from('receipt_lines').select('line_no,amount,kind,cycle_id,cycles(ym,totals),members(reg_no,prefix,first_name,last_name)').eq('batch_id',id).order('line_no')]);
-  const html=`<div style="text-align:center"><b style="font-size:16px">${ORG_NAME}</b><br>${r.reverses?'ใบยกเลิกใบเสร็จ':'ใบเสร็จรับเงิน (รวมรายกลุ่ม)'}</div>
+  const html=`<div style="text-align:center"><img src="logo.png" alt="" style="width:56px;height:56px;border-radius:50%;display:block;margin:0 auto 2px"><b style="font-size:16px">${ORG_NAME}</b><br>${r.reverses?'ใบยกเลิกใบเสร็จ':'ใบเสร็จรับเงิน (รวมรายกลุ่ม)'}</div>
   <p>เลขที่ <b>${esc(r.receipt_no)}</b> &nbsp; วันที่ ${thDate(r.received_on)} &nbsp; กลุ่ม ${esc(r.group_code||'-')}<br>ได้รับเงินจาก ${esc(r.payer_name||'-')} &nbsp; ช่องทาง ${CH_TH[r.channel]}${r.ref?' เลขอ้างอิง '+esc(r.ref):''}${r.note?'<br>หมายเหตุ '+esc(r.note):''}</p>
   <table style="width:100%"><tr><th>ลำดับ</th><th>เลขทะเบียน</th><th>ชื่อ-สกุล</th><th>รายการ</th><th class="n">จำนวนเงิน</th></tr>
   ${lines.map(l=>`<tr><td>${l.line_no}</td><td>${esc(l.members.reg_no)}</td><td>${esc(nameOf(l.members))}</td><td>${KIND_TH[l.kind]}${l.cycles?'<br><small>'+esc(cycleLabel(l.cycles))+'</small>':''}</td><td class="n">${baht(l.amount)}</td></tr>`).join('')}
@@ -681,7 +684,7 @@ async function printPayout(id){
   const sig=t=>`<div style="flex:1;text-align:center;margin-top:14px">ลงชื่อ ................................<br>(................................)<br>${t}</div>`;
   const copy=lbl=>`<div style="font-size:12.5px;line-height:1.45;position:relative">
    <div style="position:absolute;right:0;top:0;border:1px solid #333;padding:0 8px;font-size:11px">${lbl}</div>
-   <div style="text-align:center"><b style="font-size:16px">${ORG_NAME}</b><br><b style="font-size:15px">ใบสำคัญจ่ายเงินสงเคราะห์</b></div>
+   <div style="text-align:center"><img src="logo.png" alt="" style="width:56px;height:56px;border-radius:50%;display:block;margin:0 auto 2px"><b style="font-size:16px">${ORG_NAME}</b><br><b style="font-size:15px">ใบสำคัญจ่ายเงินสงเคราะห์</b></div>
    <div style="display:flex;justify-content:space-between;margin-top:4px"><span>เลขที่ <b>${esc(no)}</b></span><span>วันที่จ่าย <b>${longDate(p.paid_date)}</b></span></div>
    <div>จ่ายให้ <b>${esc(p.beneficiary_name||'')}</b> ความสัมพันธ์ ${esc(p.relation||'-')} กับผู้ถึงแก่กรรม <b>${esc(nameOf(m))}</b>
    เลขทะเบียน ${esc(m.reg_no||'')} กลุ่ม ${esc(m.group_code||'')} สาขา${esc(brName(g.branch_code))} เลขศพ ${d.case_no}/${Number(d.case_year)+543} ถึงแก่กรรม ${longDate(d.death_date)}${c.ym?' ปิดงวด '+ymTh(c.ym):''}</div>
@@ -799,7 +802,7 @@ async function printApplication(id){
   const sig=t=>`<div style="flex:1;text-align:center;margin-top:34px">ลงชื่อ ........................................<br>(........................................)<br>${t}</div>`;
   printHtml(`<div style="font-size:14px;line-height:1.75">
   <div style="text-align:right">เลขทะเบียน ${line(m.reg_no,80)} กลุ่ม ${line(m.group_code,40)}</div>
-  <div style="text-align:center"><b style="font-size:17px">${ORG_NAME}</b><br><b style="font-size:16px">ใบสมัครเข้าเป็นสมาชิก และหนังสือระบุผู้รับเงินสงเคราะห์</b></div>
+  <div style="text-align:center"><img src="logo.png" alt="" style="width:56px;height:56px;border-radius:50%;display:block;margin:0 auto 2px"><b style="font-size:17px">${ORG_NAME}</b><br><b style="font-size:16px">ใบสมัครเข้าเป็นสมาชิก และหนังสือระบุผู้รับเงินสงเคราะห์</b></div>
   <div style="text-align:right">เขียนที่ ${line('',160)}<br>วันที่ ${line(m.applied_on?longDate(m.applied_on):'',160)}</div>
   <p>ข้าพเจ้า ${line(nameOf(m),220)} เพศ ${line(m.gender,40)} เลขประจำตัวประชาชน ${line(pp.national_id,150)}
   เกิดวันที่ ${line(pp.birth_date?longDate(pp.birth_date):'',140)} อายุ ${line(pp.birth_date?thAge(pp.birth_date):'',50)}
@@ -831,7 +834,7 @@ async function printClaim(id){
   const amt=(v)=>v!=null&&v!==''?baht(v):'........................';
   printHtml(`<div style="font-size:12.5px;line-height:1.45">
   <div style="display:flex;justify-content:space-between"><span>เลขศพที่ ${line(d.case_no?d.case_no+'/'+(Number(d.case_year)+543):'',70)}</span><span>รับคำขอเลขที่ ${line('',70)}</span></div>
-  <div style="text-align:center"><b style="font-size:17px">${ORG_NAME}</b><br><b style="font-size:16px">คำขอรับเงินสงเคราะห์ กรณีสมาชิกถึงแก่กรรม</b></div>
+  <div style="text-align:center"><img src="logo.png" alt="" style="width:56px;height:56px;border-radius:50%;display:block;margin:0 auto 2px"><b style="font-size:17px">${ORG_NAME}</b><br><b style="font-size:16px">คำขอรับเงินสงเคราะห์ กรณีสมาชิกถึงแก่กรรม</b></div>
   <div style="text-align:right">เขียนที่ ${line('',150)}<br>วันที่ ${line(d.reported_at?longDate(d.reported_at):'',150)}</div>
   <p><b>1. ผู้ยื่นคำขอ</b> ข้าพเจ้า ${line(d.beneficiary_name,200)} เลขประจำตัวประชาชน ${line('',150)} อายุ ${line('',40)} ปี
   ที่อยู่ ${line('',330)} โทรศัพท์ ${line('',110)} เกี่ยวข้องเป็น ${line(d.beneficiary_relation,90)} ของผู้ถึงแก่กรรม</p>
