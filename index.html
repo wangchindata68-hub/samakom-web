@@ -72,6 +72,7 @@ const TABS=[
  {k:'rules',l:'กติกา',roles:['admin','cashier','approver','board']},
  {k:'users',l:'ผู้ใช้งานและสิทธิ์',roles:['admin']},
  {k:'audit',l:'ประวัติการแก้ไข',roles:['admin','approver','board']},
+ {k:'backup',l:'สำรองข้อมูล',roles:['admin']},
 ];
 let ME=null,TAB='members',GROUPS=[];
 const $=s=>document.querySelector(s);
@@ -139,7 +140,7 @@ function shell(){
   document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>{TAB=b.dataset.t;shell()});
   $('#lo').onclick=async()=>{await sb.auth.signOut();ME=null;renderLogin()};
   $('#pw').onclick=changePw;
-  ({members:pageMembers,receive:pageReceive,receipts:pageReceipts,deaths:pageDeaths,recon:pageRecon,reports:pageReports,rules:pageRules,users:pageUsers,audit:pageAudit})[TAB]();
+  ({members:pageMembers,receive:pageReceive,receipts:pageReceipts,deaths:pageDeaths,recon:pageRecon,reports:pageReports,rules:pageRules,users:pageUsers,audit:pageAudit,backup:pageBackup})[TAB]();
 }
 function changePw(){
   openDlg(`<h2>เปลี่ยนรหัสผ่าน</h2><form id="cf"><label>รหัสผ่านใหม่ (อย่างน้อย 8 ตัว)<input id="np" type="password" minlength="8" required></label><br>
@@ -934,6 +935,69 @@ async function pageAudit(){
   const diff=(o,n)=>{if(!o||!n)return'';return Object.keys(n).filter(k=>!['updated_at'].includes(k)&&JSON.stringify(o[k])!==JSON.stringify(n[k])).map(k=>`${k}: ${esc(JSON.stringify(o[k]))} → ${esc(JSON.stringify(n[k]))}`).join('<br>')};
   $('#main').innerHTML=`<div class="card"><h2>ประวัติการแก้ไข (200 รายการล่าสุด)</h2>${error?`<p class="err">${esc(error.message)}</p>`:`<div class="scroll"><table><thead><tr><th>เวลา</th><th>ผู้ทำ</th><th>ตาราง</th><th>การกระทำ</th><th>รายละเอียด</th></tr></thead><tbody>
   ${data.map(a=>`<tr><td>${thDT(a.at)}</td><td>${esc(who(a.actor))}</td><td>${esc(a.table_name)}</td><td>${esc(a.action)}</td><td class="muted" style="font-size:13px">${a.action==='UPDATE'?diff(a.old_row,a.new_row):esc(a.row_pk||'')}</td></tr>`).join('')}</tbody></table></div>`}</div>`;
+}
+
+/* ===== สำรองข้อมูล ===== */
+const BK_TRIG={schedule:'อัตโนมัติทุกคืน',manual:'สั่งจาก GitHub',request:'กดจากหน้าเว็บ'};
+const BK_REQ={pending:'รอเริ่ม',running:'กำลังสำรอง',done:'เสร็จแล้ว',failed:'ไม่สำเร็จ'};
+const fmtSize=b=>b==null?'':b>=1048576?(b/1048576).toFixed(1)+' MB':Math.round(b/1024)+' KB';
+async function pageBackup(){
+  $('#main').innerHTML=`<div class="card"><h2>สถานะการสำรองข้อมูล</h2><div id="bkst">กำลังโหลด...</div></div>
+  <div class="card"><h2>สำรองตอนนี้</h2>
+   <p class="muted">ปกติระบบสำรองเองทุกคืนเวลา 01:00 น. ถ้าต้องการสำรองเพิ่ม เช่น ก่อนปิดงวดหรือก่อนนำเข้าข้อมูล ให้กดปุ่มนี้
+   ระบบจะเริ่มสำรองภายในประมาณ 30 นาที (เฉพาะเวลา 08:00-18:30 น. ถ้ากดนอกเวลา จะสำรองรวมกับรอบตี 1)</p>
+   <div class="row"><button class="pri" id="bkreq">สำรองตอนนี้</button></div><div id="bkreqm"></div></div>
+  <div class="card"><h2>ดาวน์โหลดข้อมูลเป็น Excel</h2>
+   <p class="muted">ดึงข้อมูลล่าสุดจากระบบเป็นไฟล์ Excel ไฟล์เดียว แยกแผ่นตามหมวด (ทะเบียนและยอดเงินสมาชิก ใบเสร็จ ศพ งวด จ่ายทายาท ฯลฯ) ใช้เปิดดูหรือเก็บเป็นสำเนาเพิ่มเติม
+   ไม่รวมเลขบัตรประชาชนและที่อยู่ ไฟล์มีข้อมูลส่วนบุคคลของสมาชิก โปรดเก็บในที่ปลอดภัย</p>
+   <div class="row"><button class="pri" id="bkx">ดาวน์โหลด Excel</button></div><div id="bkxm"></div></div>
+  <div class="card"><h2>เปิดไฟล์สำรองและกู้คืน</h2>
+   <p class="muted">ไฟล์สำรองเต็มรูปแบบ (.7z ล็อกรหัส) อยู่ในโฟลเดอร์ <b>samakom-backup</b> บน Google Drive ของบัญชีสหกรณ์ฯ เก็บรายวัน 60 วัน และเก็บไฟล์วันที่ 1 ของทุกเดือนไว้ตลอด
+   เปิดด้วยโปรแกรม 7-Zip และรหัส BACKUP_PASSWORD การกู้คืนทั้งระบบให้ผู้ดูแลด้านเทคนิคทำตามคู่มือ README-RESTORE.txt ในไฟล์สำรอง โดยกู้ลงโปรเจกต์ทดสอบก่อนเสมอ</p></div>`;
+  $('#bkreq').onclick=async()=>{const b=$('#bkreq');b.disabled=true;$('#bkreqm').innerHTML='กำลังส่งคำขอ...';
+    const {data,error}=await sb.rpc('request_backup');b.disabled=false;
+    $('#bkreqm').innerHTML=error?`<p class="err">${esc(error.message)}</p>`:`<p class="ok">ส่งคำขอแล้ว (${BK_REQ[data.status]||data.status}) ระบบจะสำรองในรอบถัดไป กลับมาดูผลที่ตารางด้านบนได้</p>`;
+    loadBackupStatus();};
+  $('#bkx').onclick=exportExcel;
+  loadBackupStatus();
+}
+async function loadBackupStatus(){
+  const [{data:runs,error:e1},{data:reqs}]=await Promise.all([
+    sb.from('backup_runs').select('*').order('id',{ascending:false}).limit(30),
+    sb.from('backup_requests').select('*').in('status',['pending','running']).order('id',{ascending:false}).limit(1)]);
+  if(e1){$('#bkst').innerHTML=`<p class="err">${esc(e1.message)}</p>`;return}
+  const last=runs.find(r=>r.status==='success');
+  const hrs=last?(Date.now()-new Date(last.finished_at))/36e5:Infinity;
+  const state=!last?`<div class="notice" style="background:var(--badbg);color:var(--bad)">ยังไม่มีการสำรองที่สำเร็จ</div>`
+    :hrs>36?`<div class="notice" style="background:var(--badbg);color:var(--bad)">สำรองสำเร็จครั้งล่าสุดเมื่อ ${thDT(last.finished_at)} (เกิน 36 ชั่วโมงแล้ว) โปรดตรวจสอบ</div>`
+    :`<div class="notice" style="background:var(--pri2);color:var(--pri)">✓ สำรองสำเร็จล่าสุด ${thDT(last.finished_at)} · ไฟล์ ${esc(last.file_name||'')} (${fmtSize(last.size_bytes)}) · สมาชิก ${Number(last.member_rows||0).toLocaleString('th-TH')} ราย</div>`;
+  const pend=reqs&&reqs[0]?`<p class="muted">มีคำขอสำรองจากหน้าเว็บ สถานะ: <b>${BK_REQ[reqs[0].status]}</b> (กดเมื่อ ${thDT(reqs[0].requested_at)})</p>`:'';
+  $('#bkst').innerHTML=state+pend+`<div class="scroll"><table><thead><tr><th>เวลาเสร็จ</th><th>ผล</th><th>ที่มา</th><th>ไฟล์</th><th>ขนาด</th><th>สมาชิก</th><th>หมายเหตุ</th></tr></thead><tbody>
+  ${runs.map(r=>`<tr><td>${thDT(r.finished_at)}</td><td>${r.status==='success'?'<span class="ok">สำเร็จ</span>':'<span class="err">ไม่สำเร็จ</span>'}</td><td>${BK_TRIG[r.trigger]||esc(r.trigger)}</td>
+   <td>${esc(r.file_name||'')}</td><td>${fmtSize(r.size_bytes)}</td><td>${r.member_rows==null?'':Number(r.member_rows).toLocaleString('th-TH')}</td>
+   <td class="muted" style="font-size:13px">${esc(r.message||'')}${r.run_url?` <a href="${esc(r.run_url)}" target="_blank" rel="noopener">รายละเอียด</a>`:''}</td></tr>`).join('')||'<tr><td colspan="7" class="muted">ยังไม่มีประวัติ</td></tr>'}
+  </tbody></table></div>`;
+}
+function loadXLSX(){return window.XLSX?Promise.resolve():new Promise((ok,no)=>{const s=document.createElement('script');
+  s.src='https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js';s.onload=ok;s.onerror=()=>no(new Error('โหลดตัวสร้างไฟล์ Excel ไม่ได้ ตรวจอินเทอร์เน็ต'));document.head.appendChild(s)})}
+async function fetchAll(table,order){let out=[],from=0;
+  for(;;){let q=sb.from(table).select('*');order.split(',').forEach(c=>q=q.order(c));
+    const {data,error}=await q.range(from,from+999);if(error)throw new Error(table+': '+error.message);
+    out=out.concat(data);if(data.length<1000)return out;from+=1000;}}
+async function exportExcel(){
+  const b=$('#bkx'),m=$('#bkxm');b.disabled=true;
+  const SHEETS=[['สมาชิกและยอดเงิน','v_member_balance','id'],['กลุ่ม','member_groups','code'],['ผู้รับประโยชน์','beneficiaries','id'],
+    ['ใบเสร็จ','v_receipts','id'],['รายการในใบเสร็จ','receipt_lines','batch_id,line_no'],['ยอดยกมา','opening_balances','member_id,as_of'],
+    ['ศพ','deaths','id'],['งวด','cycles','id'],['งวด-ศพ','cycle_deaths','cycle_id,death_id'],['ยอดเรียกเก็บรายงวด','cycle_charges','cycle_id,member_id'],
+    ['จ่ายทายาท','payouts','id'],['กองทุน','fund_balances','id'],['กระทบยอดรายวัน','daily_recon','recon_date'],['กติกา','rule_versions','id']];
+  try{await loadXLSX();const wb=XLSX.utils.book_new();
+    for(const [i,[name,t,o]] of SHEETS.entries()){m.innerHTML=`กำลังดึง ${name} (${i+1}/${SHEETS.length})...`;
+      const rows=(await fetchAll(t,o)).map(r=>{const x={};for(const k in r){const v=r[k];x[k]=v!==null&&typeof v==='object'?JSON.stringify(v):v}return x});
+      XLSX.utils.book_append_sheet(wb,rows.length?XLSX.utils.json_to_sheet(rows):XLSX.utils.aoa_to_sheet([['ไม่มีข้อมูล']]),name.slice(0,31));}
+    const d=new Date(),ts=`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}_${String(d.getHours()).padStart(2,'0')}${String(d.getMinutes()).padStart(2,'0')}`;
+    XLSX.writeFile(wb,`samakom-data_${ts}.xlsx`,{compression:true});
+    m.innerHTML=`<p class="ok">ดาวน์โหลดแล้ว: samakom-data_${ts}.xlsx</p>`;
+  }catch(e){m.innerHTML=`<p class="err">${esc(e.message)}</p>`}finally{b.disabled=false}
 }
 
 sb.auth.onAuthStateChange((ev)=>{if(ev==='SIGNED_OUT'){ME=null;renderLogin()}});
