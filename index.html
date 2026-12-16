@@ -75,6 +75,7 @@ const TABS=[
  {k:'payouts',l:'จ่ายทายาท',roles:['admin','cashier','approver','board']},
  {k:'recon',l:'กระทบยอด',roles:['admin','cashier','approver','board']},
  {k:'reports',l:'รายงาน',roles:['admin','cashier','approver','board']},
+ {k:'acct',l:'บัญชี',roles:['admin','cashier','approver','board']},
  {k:'rules',l:'กติกา',roles:['admin','cashier','approver','board']},
  {k:'users',l:'ผู้ใช้งานและสิทธิ์',roles:['admin']},
  {k:'audit',l:'ประวัติการแก้ไข',roles:['admin','approver','board']},
@@ -152,7 +153,7 @@ function shell(){
   $('#pw').onclick=()=>OFFLINE?alert('เปลี่ยนรหัสผ่านต้องใช้อินเทอร์เน็ต'):changePw();
   refreshChrome();
   if(OFFLINE&&!OFFLINE_TABS.includes(TAB))return pageNeedsNet();
-  ({members:pageMembers,receive:pageReceive,receipts:pageReceipts,deaths:pageDeaths,payouts:pagePayouts,recon:pageRecon,reports:pageReports,rules:pageRules,users:pageUsers,audit:pageAudit,backup:pageBackup})[TAB]();
+  ({members:pageMembers,receive:pageReceive,receipts:pageReceipts,deaths:pageDeaths,payouts:pagePayouts,recon:pageRecon,reports:pageReports,acct:pageAccounting,rules:pageRules,users:pageUsers,audit:pageAudit,backup:pageBackup})[TAB]();
 }
 function changePw(){
   openDlg(`<h2>เปลี่ยนรหัสผ่าน</h2><form id="cf"><label>รหัสผ่านใหม่ (อย่างน้อย 8 ตัว)<input id="np" type="password" minlength="8" required></label><br>
@@ -1208,6 +1209,257 @@ async function loadUsers(){
     $('#ulist').querySelectorAll('button[data-pw]').forEach(b=>b.onclick=async()=>{const p=prompt('รหัสผ่านใหม่ (อย่างน้อย 8 ตัว)');if(!p)return;
       try{await fn({action:'reset_password',user_id:b.dataset.pw,password:p});msg('ตั้งรหัสผ่านใหม่แล้ว',1)}catch(e){msg(e.message)}});
   }catch(e){$('#ulist').innerHTML=`<p class="err">${esc(e.message)}</p>`}
+}
+
+/* ===== บัญชี: ผังบัญชี สมุดรายวัน แยกประเภท งบการเงิน ปิดบัญชีสิ้นปี ===== */
+const ACC_KIND={asset:'สินทรัพย์',liability:'หนี้สิน',equity:'ทุน',income:'รายได้',expense:'ค่าใช้จ่าย'};
+const ACC_ORDER=['asset','liability','equity','income','expense'];
+const SRC_TH={opening:'ยอดยกมา',import:'ยกจากระบบเดิม',receipt:'ใบเสร็จ',payout:'จ่ายทายาท',manual:'บันทึกเอง',closing:'ปิดบัญชี',reversal:'กลับรายการ'};
+const FS_ORG='สมาคมฌาปนกิจสงเคราะห์สมาชิกสหกรณ์การเกษตรวังชิ้น จำกัด';
+let ACC=[],GLS={},ACCT={sub:'fs',fs:'tb',from:'',to:'',acct:'11011001'};
+const accName=c=>{const a=ACC.find(x=>x.code===c);return a?a.name+(a.bank_no?' '+a.bank_no:''):c};
+const accOpts=(sel,filter)=>'<option value="">-- เลือกบัญชี --</option>'+ACC_ORDER.map(k=>`<optgroup label="${ACC_KIND[k]}">`+ACC.filter(a=>a.kind===k&&(a.active||a.code===sel)&&(!filter||filter(a))).map(a=>`<option value="${a.code}" ${a.code===sel?'selected':''}>${a.code} ${esc(a.name)}${a.bank_no?' '+esc(a.bank_no):''}</option>`).join('')+'</optgroup>').join('');
+const thLong=s=>new Date(s+'T00:00:00').toLocaleDateString('th-TH',{year:'numeric',month:'long',day:'numeric'});
+const fsN=(x,dash=true)=>{x=Math.round(Number(x||0)*100)/100;if(x===0&&dash)return'-';const s=Math.abs(x).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2});return x<0?`(${s})`:s};
+async function loadAcc(){const [a,s]=await Promise.all([sb.from('gl_accounts').select('*').order('code'),sb.from('gl_settings').select('*').order('key')]);
+  if(a.error)throw a.error;ACC=a.data||[];GLS=Object.fromEntries((s.data||[]).map(x=>[x.key,x]));}
+async function pageAccounting(){
+  if(!ACCT.to){const t=todayISO();ACCT.to=t;ACCT.from=t.slice(0,4)+'-01-01';}
+  $('#main').innerHTML='<div class="card"><p class="muted">กำลังโหลด...</p></div>';
+  try{await loadAcc();}catch(e){$('#main').innerHTML=`<div class="card"><p class="err">${esc(e.message)}</p></div>`;return;}
+  const subs=[['fs','งบการเงิน'],['jv','สมุดรายวัน'],['gl','บัญชีแยกประเภท'],['coa','ผังบัญชีและตั้งค่า']];
+  $('#main').innerHTML=`<div class="card"><div class="row" style="justify-content:space-between;align-items:center"><h2 style="margin:0">บัญชีและงบการเงิน</h2>
+   <div class="row">${subs.map(([k,l])=>`<button data-as="${k}" class="${ACCT.sub===k?'pri':''}">${l}</button>`).join('')}</div></div>
+   <p class="muted" style="margin:8px 0 0">ลงบัญชีอัตโนมัติจากใบเสร็จและการจ่ายทายาทตั้งแต่ ${GLS.cutover_date?thDate(GLS.cutover_date.value):'-'} · ปิดงวดบัญชีถึง ${GLS.lock_date?thDate(GLS.lock_date.value):'-'} (บันทึกย้อนหลังก่อนวันนี้ไม่ได้)</p></div><div id="accout"></div>`;
+  document.querySelectorAll('[data-as]').forEach(b=>b.onclick=()=>{ACCT.sub=b.dataset.as;pageAccounting()});
+  ({fs:accFS,jv:accJV,gl:accGL,coa:accCOA})[ACCT.sub]();
+}
+const dateRange=()=>`<label style="max-width:170px">ตั้งแต่วันที่<input type="date" id="af" value="${ACCT.from}"></label><label style="max-width:170px">ถึงวันที่<input type="date" id="at" value="${ACCT.to}"></label>`;
+const readRange=()=>{ACCT.from=$('#af').value;ACCT.to=$('#at').value;if(!ACCT.from||!ACCT.to||ACCT.from>ACCT.to)throw new Error('ช่วงวันที่ไม่ถูกต้อง');};
+
+/* ---------- งบการเงิน (หน้ารายงานทางการ ฟอนต์ TH Sarabun New) ---------- */
+const FS_CSS=`@font-face{font-family:'THSN';src:local('TH Sarabun New'),local('THSarabunNew'),url('fonts/THSarabunNew-Regular.ttf') format('truetype');font-weight:400}
+@font-face{font-family:'THSN';src:local('TH Sarabun New Bold'),local('THSarabunNew-Bold'),url('fonts/THSarabunNew-Bold.ttf') format('truetype');font-weight:700}
+.fs{font-family:'THSN','TH Sarabun New',serif;font-size:16pt;line-height:1.1;color:#000;background:#fff}
+.fs *{font-family:inherit}
+.fs .head{text-align:center;margin-bottom:3mm}.fs .head img{width:18mm;height:18mm;display:block;margin:0 auto 1.5mm}
+.fs .org{font-size:20pt;font-weight:700}.fs .title{font-size:19pt;font-weight:700}.fs .period{font-size:17pt}
+.fs .rule{border:0;border-top:1.6pt solid #000;border-bottom:.6pt solid #000;height:2.4pt;margin:2.5mm 0 3mm}
+.fs table{width:100%;border-collapse:collapse}
+.fs td,.fs th{padding:0 1.5mm!important;vertical-align:bottom;border:0!important;background:none;color:#000;font-size:inherit;position:static}
+.fs .num{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
+.fs .colh{font-weight:700;text-align:right}.fs .colh span{border-bottom:.8pt solid #000}
+.fs .sec td{font-weight:700;padding-top:1.5mm!important;font-size:17pt}
+.fs .item td:first-child{padding-left:8mm!important}
+.fs .sub td{font-weight:700}.fs .sub td:first-child{padding-left:16mm!important}.fs .sub .num{border-top:.8pt solid #000!important}
+.fs .tot td{font-weight:700}.fs .tot td:first-child{padding-left:4mm!important}.fs .tot .num{border-top:.8pt solid #000!important;border-bottom:2.4pt double #000!important}
+.fs .acct{color:#333;font-size:14pt}.fs .note{font-size:14pt;margin-top:4mm}
+.fs .sign{margin-top:10mm;break-inside:avoid}.fs .sign td{width:33.3%;text-align:center;padding:1mm!important}
+.fs .grid{font-size:14pt;line-height:1.12}
+.fs .grid th{border:.7pt solid #000!important;background:#eee;font-weight:700;text-align:center;padding:.8mm 1.5mm!important;vertical-align:middle}
+.fs .grid td{border-left:.7pt solid #000!important;border-right:.7pt solid #000!important;padding:.4mm 1.5mm!important}
+.fs .grid tr.last td{border-bottom:.7pt solid #000!important}
+.fs .grid tr.gsub td{font-weight:700;border-top:.7pt solid #000!important;border-bottom:.7pt solid #000!important;background:#f6f6f6}
+.fs .grid tr.gtot td{font-weight:700;border-top:.7pt solid #000!important;border-bottom:2.4pt double #000!important;background:#eee}
+.fs .grid thead{display:table-header-group}.fs .grid tr{break-inside:avoid}.fs .c{text-align:center}
+.fspaper{background:#fff;border:1px solid var(--line);box-shadow:0 2px 10px #0001;padding:12mm 16mm;margin:10px auto;overflow:auto}
+@media print{#receiptPrint .fs{font-size:16pt}#receiptPrint .fs .grid{font-size:14pt}}`;
+(()=>{const s=document.createElement('style');s.textContent=FS_CSS;document.head.appendChild(s);})();
+function fsPage(title,period,body,note){return `<div class="fs"><div class="head"><img src="logo.png" alt=""><div class="org">${esc(FS_ORG)}</div>
+ <div class="title">${esc(title)}</div><div class="period">${esc(period)}</div></div><hr class="rule">${body}${note?`<div class="note">${note}</div>`:''}
+ <table class="sign"><tr><td>ลงชื่อ ....................................</td><td>ลงชื่อ ....................................</td><td>ลงชื่อ ....................................</td></tr>
+ <tr><td>(....................................)</td><td>(....................................)</td><td>(....................................)</td></tr>
+ <tr><td>ผู้จัดทำ</td><td>เหรัญญิก</td><td>นายกสมาคม</td></tr></table></div>`;}
+function fsStmt(rows){return `<table><colgroup><col><col style="width:46mm"></colgroup><tr><td></td><td class="colh"><span>หน่วย : บาท</span></td></tr>`+rows.map(r=>{
+  const [k,a,b,c]=r;if(k==='sec')return `<tr class="sec"><td colspan="2">${esc(a)}</td></tr>`;
+  if(k==='item')return `<tr class="item"><td>${esc(a)}${c?` <span class="acct">(${esc(c)})</span>`:''}</td><td class="num">${fsN(b)}</td></tr>`;
+  if(k==='gap')return '<tr><td colspan="2" style="height:1.5mm"></td></tr>';
+  return `<tr class="${k}"><td>${esc(a)}</td><td class="num">${fsN(b)}</td></tr>`;}).join('')+'</table>';}
+async function accFS(){
+  const R=[['tb','งบทดลอง'],['cash','งบรับ - จ่ายเงินสด'],['ie','งบรายได้และค่าใช้จ่าย'],['bs','งบฐานะการเงิน']];
+  $('#accout').innerHTML=`<div class="card"><div class="row"><label style="max-width:240px">งบ<select id="afs">${R.map(([k,l])=>`<option value="${k}" ${k===ACCT.fs?'selected':''}>${l}</option>`).join('')}</select></label>
+   ${dateRange()}<button class="pri" id="ago">แสดง</button><button id="apr">พิมพ์ / บันทึกเป็น PDF</button></div>
+   <p class="muted" id="ahint"></p><div id="fsout"></div></div>`;
+  const hint=()=>{$('#ahint').textContent=$('#afs').value==='bs'?'งบฐานะการเงินใช้ยอด ณ วันที่ "ถึงวันที่"':'';};
+  $('#afs').onchange=()=>{ACCT.fs=$('#afs').value;hint();drawFS()};$('#ago').onclick=drawFS;hint();
+  $('#apr').onclick=()=>{const h=$('#fsout .fs');if(!h)return;printFS(h.outerHTML,ACCT.fs==='tb'||ACCT.fs==='cash'?'landscape':'portrait');};
+  drawFS();
+}
+async function printFS(html,orient){
+  try{await Promise.all([document.fonts.load("16pt THSN"),document.fonts.load("bold 16pt THSN")]);}catch(_){}
+  printHtml(`<style>@page{size:A4 ${orient==='landscape'?'landscape':'portrait'};margin:${orient==='landscape'?'12mm 14mm':'12mm 18mm 10mm 22mm'}}</style>${html}`);
+}
+async function drawFS(){
+  const out=$('#fsout');try{readRange();}catch(e){out.innerHTML=`<p class="err">${e.message}</p>`;return;}
+  ACCT.fs=$('#afs').value;out.innerHTML='<p class="muted">กำลังคำนวณ...</p>';
+  const {fs,from,to}=ACCT;const per=`ตั้งแต่วันที่ ${thLong(from)} ถึงวันที่ ${thLong(to)}`;
+  try{
+  if(fs==='tb'){
+    const {data,error}=await sb.rpc('gl_trial_balance',{p_from:from,p_to:to});if(error)throw error;
+    let body=`<table class="grid"><colgroup><col style="width:22mm"><col><col span="6" style="width:26.5mm"></colgroup><thead>
+     <tr><th rowspan="2">รหัสบัญชี</th><th rowspan="2">ชื่อบัญชี</th><th colspan="2">ยอดยกมา ${esc(thDate(from))}</th><th colspan="2">ยอดระหว่างงวด</th><th colspan="2">ยอดคงเหลือ ${esc(thDate(to))}</th></tr>
+     <tr><th>เดบิต</th><th>เครดิต</th><th>เดบิต</th><th>เครดิต</th><th>เดบิต</th><th>เครดิต</th></tr></thead><tbody>`;
+    const K=['open_dr','open_cr','mov_dr','mov_cr','bal_dr','bal_cr'],G=K.map(()=>0);
+    ACC_ORDER.forEach(k=>{const L=data.filter(x=>x.kind===k);if(!L.length)return;const S=K.map(()=>0);
+      L.forEach(x=>{K.forEach((c,i)=>{S[i]+=+x[c];});body+=`<tr><td class="c">${x.code}</td><td>${esc(x.name.replace('สหกรณ์การเกษตรวังชิ้น จำกัด','สกก.'))}${x.bank_no?' '+esc(x.bank_no):''}</td>${K.map(c=>`<td class="num">${Math.abs(+x[c])>.004?fsN(x[c]):''}</td>`).join('')}</tr>`;});
+      S.forEach((v,i)=>G[i]+=v);body+=`<tr class="gsub"><td></td><td style="text-align:right">รวม${ACC_KIND[k]}</td>${S.map(v=>`<td class="num">${fsN(v)}</td>`).join('')}</tr>`;});
+    body+=`<tr class="gtot"><td></td><td style="text-align:right">รวมทั้งสิ้น</td>${G.map(v=>`<td class="num">${fsN(v)}</td>`).join('')}</tr></tbody></table>`;
+    const ok=Math.abs(G[0]-G[1])<.005&&Math.abs(G[2]-G[3])<.005&&Math.abs(G[4]-G[5])<.005;
+    out.innerHTML=(ok?'':'<p class="err">ยอดเดบิตไม่เท่ากับเครดิต โปรดตรวจสอบ</p>')+`<div class="fspaper" style="max-width:297mm">${fsPage('งบทดลอง',per,body)}</div>`;
+  }else if(fs==='cash'){
+    const [cb,tb]=await Promise.all([sb.rpc('gl_cash_book',{p_from:from,p_to:to}),sb.rpc('gl_trial_balance',{p_from:from,p_to:to})]);if(cb.error)throw cb.error;if(tb.error)throw tb.error;
+    const cashCodes=ACC.filter(a=>a.is_cash).map(a=>a.code);const op=tb.data.filter(x=>cashCodes.includes(x.code)).reduce((s,x)=>s+(+x.open_dr)-(+x.open_cr),0);
+    let R=0,P=0;const L=cb.data||[];
+    let body=`<table class="grid"><colgroup><col style="width:24mm"><col><col span="2" style="width:38mm"></colgroup><thead><tr><th>รหัสบัญชี</th><th>ชื่อบัญชี</th><th>รับ</th><th>จ่าย</th></tr></thead><tbody>`;
+    L.forEach((x,i)=>{R+=+x.receipt;P+=+x.payment;const a=ACC.find(y=>y.code===x.code)||{};
+      body+=`<tr${i===L.length-1?' class="last"':''}><td class="c">${x.code||''}</td><td>${esc(x.name)}${a.bank_no?' '+esc(a.bank_no):''}</td><td class="num">${+x.receipt?fsN(x.receipt):''}</td><td class="num">${+x.payment?fsN(x.payment):''}</td></tr>`;});
+    if(!L.length)body+='<tr class="last"><td></td><td>ไม่มีรายการรับ-จ่ายเงินสดในช่วงนี้</td><td></td><td></td></tr>';
+    const cl=op+R-P;
+    body+=`<tr class="gsub"><td></td><td style="text-align:right">รวมรับ - จ่ายระหว่างงวด</td><td class="num">${fsN(R)}</td><td class="num">${fsN(P)}</td></tr>
+     <tr class="gsub"><td></td><td style="text-align:right">บวก เงินสดยกมา</td><td class="num">${fsN(op)}</td><td></td></tr>
+     <tr class="gsub"><td></td><td style="text-align:right">เงินสดยกไป</td><td></td><td class="num">${fsN(cl)}</td></tr>
+     <tr class="gtot"><td></td><td style="text-align:right">รวมทั้งสิ้น</td><td class="num">${fsN(R+op)}</td><td class="num">${fsN(P+cl)}</td></tr></tbody></table>`;
+    out.innerHTML=`<div class="fspaper" style="max-width:297mm">${fsPage('งบรับ - จ่ายเงินสด',per,body,L.some(x=>!x.code)?'หมายเหตุ ยอดก่อนวันที่ 1 ธันวาคม 2569 ยกมาจากระบบบัญชีเดิมเป็นยอดรวม จึงแยกตามคู่บัญชีไม่ได้':'')}</div>`;
+  }else if(fs==='ie'){
+    const {data,error}=await sb.rpc('gl_trial_balance',{p_from:from,p_to:to});if(error)throw error;
+    const mv=c=>{const x=data.find(y=>y.code===c);return x?(+x.mov_cr)-(+x.mov_dr):0};
+    const I=ACC.filter(a=>a.kind==='income'&&(a.active||mv(a.code))),X=ACC.filter(a=>a.kind==='expense'&&(a.active||mv(a.code)));
+    const tI=I.reduce((s,a)=>s+mv(a.code),0),tX=X.reduce((s,a)=>s-mv(a.code),0);
+    const rows=[['sec','รายได้'],...I.map(a=>['item',a.name,mv(a.code)]),['sub','รวมรายได้',tI],['gap'],['sec','ค่าใช้จ่าย'],...X.map(a=>['item',a.name,-mv(a.code)]),['sub','รวมค่าใช้จ่าย',tX],['gap'],
+      ['tot',tI-tX>=0?'รายได้สูงกว่าค่าใช้จ่าย':'รายได้ต่ำกว่าค่าใช้จ่าย',Math.abs(tI-tX)]];
+    out.innerHTML=`<div class="fspaper" style="max-width:210mm">${fsPage('งบรายได้และค่าใช้จ่าย','สำหรับงวด'+per,fsStmt(rows))}</div>`;
+  }else{
+    const {data,error}=await sb.rpc('gl_trial_balance',{p_from:to.slice(0,4)+'-01-01',p_to:to,p_include_closing:true});if(error)throw error;
+    const bal=x=>Math.round(((+x.bal_dr)-(+x.bal_cr))*100)/100;const A=data.filter(x=>x.kind==='asset'&&bal(x)),L=data.filter(x=>x.kind==='liability'&&bal(x)),Q=data.filter(x=>x.kind==='equity'&&bal(x));
+    const surplus=-data.filter(x=>x.kind==='income'||x.kind==='expense').reduce((s,x)=>s+bal(x),0);
+    const tA=A.reduce((s,x)=>s+bal(x),0),tL=-L.reduce((s,x)=>s+bal(x),0),tQ=-Q.reduce((s,x)=>s+bal(x),0)+surplus;
+    const rows=[['sec','สินทรัพย์'],...A.map(x=>['item',x.name,bal(x),x.bank_no]),['tot','รวมสินทรัพย์',tA],['gap'],['sec','หนี้สิน'],...L.map(x=>['item',x.name,-bal(x)]),['sub','รวมหนี้สิน',tL],
+      ['sec','ทุน'],...Q.map(x=>['item',x.name,-bal(x)]),...(Math.abs(surplus)>.004?[['item',surplus>=0?'บวก รายได้สูงกว่าค่าใช้จ่าย':'หัก รายได้ต่ำกว่าค่าใช้จ่าย',Math.abs(surplus)]]:[]),['sub','รวมทุน',tQ],['gap'],['tot','รวมหนี้สินและทุน',tL+tQ]];
+    out.innerHTML=(Math.abs(tA-tL-tQ)>.005?'<p class="err">สินทรัพย์ไม่เท่ากับหนี้สินและทุน โปรดตรวจสอบ</p>':'')+
+      `<div class="fspaper" style="max-width:210mm">${fsPage('งบฐานะการเงิน','ณ วันที่ '+thLong(to),fsStmt(rows),A.some(x=>x.bank_no)?'หมายเหตุ ตัวเลขในวงเล็บหลังชื่อบัญชีคือเลขที่บัญชีเงินฝาก':'')}</div>`;
+  }}catch(e){out.innerHTML=`<p class="err">${esc(e.message)}</p>`;}
+}
+
+/* ---------- สมุดรายวัน ---------- */
+async function accJV(){
+  $('#accout').innerHTML=`<div class="card"><div class="row">${dateRange()}<label style="max-width:180px">ที่มา<select id="asrc"><option value="">ทั้งหมด</option>${Object.entries(SRC_TH).map(([k,l])=>`<option value="${k}">${l}</option>`).join('')}</select></label>
+   <button class="pri" id="ago">แสดง</button>${can('admin','approver','cashier')?'<button id="anew">+ บันทึกรายการ</button>':''}</div><div id="jvout" style="margin-top:8px"></div></div>`;
+  $('#ago').onclick=drawJV;if($('#anew'))$('#anew').onclick=()=>jvForm();drawJV();
+}
+let JV=[];
+async function drawJV(){
+  const out=$('#jvout');try{readRange();}catch(e){out.innerHTML=`<p class="err">${e.message}</p>`;return;}
+  out.innerHTML='<p class="muted">กำลังโหลด...</p>';
+  let q=sb.from('gl_entries').select('id,entry_no,entry_date,description,source,doc_ref,reverses,created_at,gl_lines(line_no,account_code,debit,credit,memo)').gte('entry_date',ACCT.from).lte('entry_date',ACCT.to);
+  if($('#asrc').value)q=q.eq('source',$('#asrc').value);
+  const {data,error}=await q.order('entry_date',{ascending:false}).order('entry_no',{ascending:false}).limit(500);
+  if(error){out.innerHTML=`<p class="err">${esc(error.message)}</p>`;return;}
+  JV=data;const rev=new Set(data.filter(e=>e.reverses).map(e=>e.reverses));
+  out.innerHTML=tbl('jvtab',[['เลขที่'],['วันที่'],['รายการ'],['ที่มา'],['เอกสาร'],['จำนวนเงิน',1],['']],
+    data.map(e=>[esc(e.entry_no),thDate(e.entry_date),esc(e.description)+(rev.has(e.id)?' <span class="tag b">กลับรายการแล้ว</span>':''),`<span class="tag ${e.source==='manual'?'w':e.source==='reversal'?'b':''}">${SRC_TH[e.source]}</span>`,esc(e.doc_ref||''),
+      baht(e.gl_lines.reduce((s,l)=>s+(+l.debit),0)),`<button data-jv="${e.id}">ดู</button>`]))+(data.length===500?'<p class="muted">แสดง 500 รายการล่าสุด ให้เลือกช่วงวันที่ให้แคบลง</p>':'');
+  out.querySelectorAll('[data-jv]').forEach(b=>b.onclick=()=>jvView(b.dataset.jv));
+}
+function jvView(id){const e=JV.find(x=>x.id===id);if(!e)return;const L=[...e.gl_lines].sort((a,b)=>a.line_no-b.line_no);
+  const reversed=JV.some(x=>x.reverses===id);
+  openDlg(`<h2>${esc(e.entry_no)} <span class="tag">${SRC_TH[e.source]}</span></h2><p>${thDate(e.entry_date)} · ${esc(e.description)}${e.doc_ref?' · เอกสาร '+esc(e.doc_ref):''}</p>
+   <table><thead><tr><th>รหัส</th><th>ชื่อบัญชี</th><th>คำอธิบาย</th><th class="n">เดบิต</th><th class="n">เครดิต</th></tr></thead><tbody>
+   ${L.map(l=>`<tr><td>${l.account_code}</td><td>${esc(accName(l.account_code))}</td><td class="muted">${esc(l.memo||'')}</td><td class="n">${+l.debit?baht(l.debit):''}</td><td class="n">${+l.credit?baht(l.credit):''}</td></tr>`).join('')}</tbody>
+   <tfoot><tr><th colspan="3">รวม</th><th class="n">${baht(L.reduce((s,l)=>s+(+l.debit),0))}</th><th class="n">${baht(L.reduce((s,l)=>s+(+l.credit),0))}</th></tr></tfoot></table>
+   ${e.source==='manual'&&!reversed&&can('admin','approver')?`<h3>กลับรายการ (แก้ไขรายการที่บันทึกผิด)</h3><div class="row"><label style="max-width:170px">วันที่<input type="date" id="rvd" value="${todayISO()}"></label><label>เหตุผล<input id="rvr"></label><button class="bad" id="rvgo">กลับรายการ</button></div><div class="err" id="rve"></div>`:''}
+   <div class="row" style="margin-top:12px"><button onclick="closeDlg()">ปิด</button></div>`);
+  if($('#rvgo'))$('#rvgo').onclick=async()=>{const {data,error}=await sb.rpc('gl_reverse_entry',{p_id:id,p_date:$('#rvd').value,p_reason:$('#rvr').value});
+    if(error){$('#rve').textContent=error.message;return;}closeDlg();alert('บันทึกกลับรายการแล้ว เลขที่ '+data.entry_no);drawJV();};
+}
+const JV_TPL=[
+ ['รับดอกเบี้ยเงินฝาก',[{a:'',dr:1,m:'เงินฝากที่ได้รับดอกเบี้ย'},{a:'',cr:1,m:'ดอกเบี้ยรับ'}],a=>[a.kind==='asset'&&!!a.bank_no,a.kind==='income'&&/ดอกเบี้ย/.test(a.name)]],
+ ['จ่ายค่าใช้จ่ายเป็นเงินสด',[{a:'',dr:1},{a:'11011001',cr:1}],a=>[a.kind==='expense',null]],
+ ['จ่ายค่าใช้จ่ายจากบัญชีเงินฝาก',[{a:'',dr:1},{a:'',cr:1}],a=>[a.kind==='expense',a.kind==='asset'&&!!a.bank_no]],
+ ['นำเงินสดฝากบัญชี',[{a:'',dr:1},{a:'11011001',cr:1}],a=>[a.kind==='asset'&&!!a.bank_no,null]],
+ ['ถอนเงินฝากเป็นเงินสด',[{a:'11011001',dr:1},{a:'',cr:1}],a=>[null,a.kind==='asset'&&!!a.bank_no]],
+ ['โอนระหว่างบัญชีเงินฝาก',[{a:'',dr:1},{a:'',cr:1}],a=>[a.kind==='asset'&&!!a.bank_no,a.kind==='asset'&&!!a.bank_no]],
+ ['รับเงินบริจาค (เงินสด)',[{a:'11011001',dr:1},{a:'48990000',cr:1}],a=>[null,null]],
+ ['หลายบรรทัด (กำหนดเอง)',[{a:''},{a:''}],a=>[null,null]]];
+function jvForm(){
+  openDlg(`<h2>บันทึกรายการบัญชี</h2><div class="row"><label style="max-width:250px">แบบรายการ<select id="jtp">${JV_TPL.map((t,i)=>`<option value="${i}">${t[0]}</option>`).join('')}</select></label>
+   <label style="max-width:170px">วันที่<input type="date" id="jd" value="${todayISO()}" min="${GLS.lock_date?addDay(GLS.lock_date.value):''}" max="${todayISO()}"></label><label style="max-width:180px">เลขที่เอกสาร<input id="jr" placeholder="เช่น ใบสำคัญจ่าย"></label></div>
+   <label style="margin-top:8px">คำอธิบายรายการ<input id="jds" placeholder="เช่น จ่ายค่าเครื่องเขียน ร้าน... "></label>
+   <div style="margin-top:8px"><table><thead><tr><th>บัญชี</th><th class="n" style="width:130px">เดบิต</th><th class="n" style="width:130px">เครดิต</th><th>คำอธิบาย</th><th></th></tr></thead><tbody id="jl"></tbody>
+   <tfoot><tr><th><button type="button" id="jadd">+ เพิ่มบรรทัด</button></th><th class="n" id="jtd"></th><th class="n" id="jtc"></th><th colspan="2" id="jdf"></th></tr></tfoot></table></div>
+   <div class="row" style="margin-top:12px"><button class="pri" id="jsave">บันทึก</button><button onclick="closeDlg()">ยกเลิก</button></div>
+   <p class="muted">บันทึกแล้วแก้ไขหรือลบไม่ได้ ถ้าผิดให้คนอนุมัติ/ผู้ดูแลกด "กลับรายการ" แล้วบันทึกใหม่</p><div class="err" id="je"></div>`);
+  const row=(l,f)=>`<tr><td><select class="ja" style="width:100%">${accOpts(l.a,f)}</select></td><td><input class="jdr" type="number" step="0.01" min="0" style="width:100%;text-align:right" ${l.cr?'disabled':''}></td>
+    <td><input class="jcr" type="number" step="0.01" min="0" style="width:100%;text-align:right" ${l.dr?'disabled':''}></td><td><input class="jm" style="width:100%" value="${esc(l.m||'')}"></td><td><button type="button" class="jx">ลบ</button></td></tr>`;
+  const tot=()=>{let d=0,c=0;document.querySelectorAll('#jl tr').forEach(tr=>{d+=+tr.querySelector('.jdr').value||0;c+=+tr.querySelector('.jcr').value||0;});
+    $('#jtd').textContent=baht(d);$('#jtc').textContent=baht(c);const df=Math.round((d-c)*100)/100;$('#jdf').innerHTML=df?`<span class="err">ต่างกัน ${baht(Math.abs(df))}</span>`:(d?'<span class="ok">สมดุล</span>':'');};
+  const bind=()=>{document.querySelectorAll('#jl input').forEach(i=>i.oninput=()=>{const tr=i.closest('tr');
+      // แบบสองบรรทัด: ใส่ยอดบรรทัดแรกแล้วเติมบรรทัดคู่ให้
+      const rs=[...document.querySelectorAll('#jl tr')];if(rs.length===2&&rs.indexOf(tr)===0&&$('#jtp').value!==String(JV_TPL.length-1)){const o=rs[1];if(o.querySelector('.jcr').disabled===false&&i.classList.contains('jdr'))o.querySelector('.jcr').value=i.value;if(o.querySelector('.jdr').disabled===false&&i.classList.contains('jcr'))o.querySelector('.jdr').value=i.value;}
+      tot();});
+    document.querySelectorAll('#jl .jx').forEach(b=>b.onclick=()=>{b.closest('tr').remove();tot();});};
+  const load=()=>{const t=JV_TPL[+$('#jtp').value];$('#jl').innerHTML=t[1].map((l,i)=>row(l,a=>{const f=t[2](a)[i];return f===null||f===undefined?true:f;})).join('');bind();tot();};
+  $('#jtp').onchange=load;load();
+  $('#jadd').onclick=()=>{$('#jl').insertAdjacentHTML('beforeend',row({a:''}));bind();};
+  $('#jsave').onclick=async()=>{const lines=[...document.querySelectorAll('#jl tr')].map(tr=>({account:tr.querySelector('.ja').value,debit:+tr.querySelector('.jdr').value||0,credit:+tr.querySelector('.jcr').value||0,memo:tr.querySelector('.jm').value}))
+      .filter(l=>l.debit||l.credit);
+    if(lines.some(l=>!l.account)){$('#je').textContent='เลือกบัญชีให้ครบทุกบรรทัดที่มีจำนวนเงิน';return;}
+    $('#jsave').disabled=true;const {data,error}=await sb.rpc('gl_manual_entry',{p_date:$('#jd').value,p_desc:$('#jds').value,p_ref:$('#jr').value,p_lines:lines});$('#jsave').disabled=false;
+    if(error){$('#je').textContent=error.message;return;}closeDlg();alert('บันทึกแล้ว เลขที่ '+data.entry_no);if(ACCT.sub==='jv')drawJV();};
+}
+const addDay=s=>{const d=new Date(s+'T00:00:00Z');d.setUTCDate(d.getUTCDate()+1);return d.toISOString().slice(0,10)};
+
+/* ---------- บัญชีแยกประเภท ---------- */
+async function accGL(){
+  $('#accout').innerHTML=`<div class="card"><div class="row"><label style="min-width:320px">บัญชี<select id="aac">${accOpts(ACCT.acct)}</select></label>${dateRange()}<button class="pri" id="ago">แสดง</button></div><div id="glout" style="margin-top:8px"></div></div>`;
+  $('#ago').onclick=drawGL;$('#aac').onchange=drawGL;drawGL();
+}
+async function drawGL(){
+  const out=$('#glout');try{readRange();}catch(e){out.innerHTML=`<p class="err">${e.message}</p>`;return;}
+  ACCT.acct=$('#aac').value;if(!ACCT.acct){out.innerHTML='';return;}out.innerHTML='<p class="muted">กำลังโหลด...</p>';
+  const {data,error}=await sb.rpc('gl_ledger',{p_code:ACCT.acct,p_from:ACCT.from,p_to:ACCT.to});if(error){out.innerHTML=`<p class="err">${esc(error.message)}</p>`;return;}
+  const a=ACC.find(x=>x.code===ACCT.acct)||{},credN=['liability','equity','income'].includes(a.kind),bl=v=>{v=+v;const s=credN?-v:v;return s<0?`(${baht(-s)})`:baht(s)};
+  let D=0,C=0;data.forEach(x=>{D+=+(x.debit||0);C+=+(x.credit||0)});
+  out.innerHTML=`<h3>${esc(a.code)} ${esc(a.name)}${a.bank_no?' '+esc(a.bank_no):''} <span class="muted" style="font-weight:400">(ยอดคงเหลือแสดงด้าน${credN?'เครดิต':'เดบิต'})</span></h3>`+
+    tbl('gltab',[['วันที่'],['เลขที่'],['รายการ'],['เอกสาร'],['เดบิต',1],['เครดิต',1],['คงเหลือ',1]],
+      data.map(x=>[thDate(x.entry_date),esc(x.entry_no||''),esc(x.description)+(x.memo?` <span class="muted">· ${esc(x.memo)}</span>`:''),esc(x.doc_ref||''),x.debit&&+x.debit?baht(x.debit):'',x.credit&&+x.credit?baht(x.credit):'',bl(x.balance)]),
+      ['','','รวมระหว่างงวด','',baht(D),baht(C),data.length?bl(data[data.length-1].balance):'']);
+}
+
+/* ---------- ผังบัญชีและตั้งค่า ---------- */
+async function accCOA(){
+  const adm=can('admin');
+  $('#accout').innerHTML=`<div class="card"><div class="row" style="justify-content:space-between"><h3 style="margin:0">ผังบัญชี (${ACC.length} บัญชี)</h3>${adm?'<button class="pri" id="anacc">+ เพิ่มบัญชี</button>':''}</div>
+   <p class="muted">รหัสบัญชีใช้ตามระบบบัญชีเดิมของสหกรณ์ บัญชีที่มีรายการแล้วลบไม่ได้ ให้ปิดใช้งานแทน</p>
+   ${tbl('coatab',[['รหัส'],['ชื่อบัญชี'],['ประเภท'],['หมวด'],['เลขที่บัญชีเงินฝาก'],['สถานะ'],['หมายเหตุ'],['']],
+     ACC_ORDER.flatMap(k=>ACC.filter(a=>a.kind===k)).map(a=>[a.code,esc(a.name),ACC_KIND[a.kind],esc(a.grp||''),esc(a.bank_no||''),a.active?'<span class="tag">ใช้งาน</span>':'<span class="tag g">ปิดใช้งาน</span>',`<span class="muted">${esc(a.note||'')}</span>`,adm?`<button data-ea="${a.code}">แก้ไข</button>`:'']))}</div>
+   <div class="card"><h3>บัญชีที่ใช้ลงบัญชีอัตโนมัติ</h3><div id="amap"></div></div>
+   <div class="card"><h3>ปิดบัญชีสิ้นปี</h3><p>โอนยอดรายได้และค่าใช้จ่ายทั้งปีเข้าบัญชี "${esc(accName((GLS.acc_retained||{}).value||''))}" ลงวันที่ 31 ธันวาคม แล้วล็อกงวดบัญชี ห้ามบันทึกย้อนหลัง
+   การจัดสรรเข้าทุนสำรองให้บันทึกด้วยมือหลังมติที่ประชุมใหญ่ · ควรพิมพ์งบทดลองและงบทั้งหมดของปีเก็บไว้ก่อนปิดบัญชี</p>
+   ${can('admin','approver')?`<div class="row"><label style="max-width:180px">ปี (พ.ศ.)<input type="number" id="acy" value="${+todayISO().slice(0,4)+543-(todayISO().slice(5)>='12-31'?0:1)}"></label><button class="bad" id="acgo">ปิดบัญชีปีนี้</button></div><div class="err" id="ace"></div>`:'<p class="muted">ปิดบัญชีได้เฉพาะคนอนุมัติหรือผู้ดูแล</p>'}</div>`;
+  const maps=Object.values(GLS).filter(s=>s.key.startsWith('acc_'));
+  $('#amap').innerHTML=`<table><thead><tr><th>ใช้สำหรับ</th><th>บัญชี</th></tr></thead><tbody>${maps.map(s=>`<tr><td>${esc(s.label||s.key)}</td><td>${adm?`<select data-map="${s.key}" style="width:100%">${accOpts(s.value)}</select>`:esc(s.value+' '+accName(s.value))}</td></tr>`).join('')}</tbody></table>
+   ${adm?'<div class="row" style="margin-top:8px"><button class="pri" id="amsave">บันทึกการตั้งค่า</button><span id="amm"></span></div>':''}`;
+  if($('#amsave'))$('#amsave').onclick=async()=>{for(const s of document.querySelectorAll('[data-map]')){if(s.value&&s.value!==GLS[s.dataset.map].value){const {error}=await sb.from('gl_settings').update({value:s.value,updated_at:new Date().toISOString()}).eq('key',s.dataset.map);if(error){$('#amm').innerHTML=`<span class="err">${esc(error.message)}</span>`;return;}}}
+    $('#amm').innerHTML='<span class="ok">บันทึกแล้ว</span>';await loadAcc();};
+  document.querySelectorAll('[data-ea]').forEach(b=>b.onclick=()=>accEdit(ACC.find(a=>a.code===b.dataset.ea)));
+  if($('#anacc'))$('#anacc').onclick=()=>accEdit(null);
+  if($('#acgo'))$('#acgo').onclick=async()=>{const y=+$('#acy').value-543;if(!confirm(`ปิดบัญชีปี ${y+543}? หลังปิดแล้วจะบันทึกรายการลงวันที่ไม่เกิน 31 ธ.ค. ${y+543} ไม่ได้`))return;
+    const {data,error}=await sb.rpc('gl_close_year',{p_year:y});if(error){$('#ace').textContent=error.message;return;}alert(`ปิดบัญชีแล้ว เลขที่ ${data.entry_no} รายได้สูง(ต่ำ)กว่าค่าใช้จ่าย ${baht(data.net)} บาท`);pageAccounting();};
+}
+function accEdit(a){const n=!a;a=a||{code:'',name:'',kind:'expense',grp:'',bank_no:'',is_cash:false,active:true,note:''};
+  openDlg(`<h2>${n?'เพิ่มบัญชี':'แก้ไขบัญชี '+esc(a.code)}</h2><div class="row"><label style="max-width:160px">รหัส 8 หลัก<input id="ec" value="${esc(a.code)}" ${n?'':'disabled'} maxlength="8"></label>
+   <label style="max-width:160px">ประเภท<select id="ek">${ACC_ORDER.map(k=>`<option value="${k}" ${k===a.kind?'selected':''}>${ACC_KIND[k]}</option>`).join('')}</select></label></div>
+   <label style="margin-top:8px">ชื่อบัญชี<input id="en" value="${esc(a.name)}"></label>
+   <div class="row" style="margin-top:8px"><label>หมวด<input id="eg" value="${esc(a.grp||'')}"></label><label>เลขที่บัญชีเงินฝาก (ถ้ามี)<input id="eb" value="${esc(a.bank_no||'')}"></label></div>
+   <label style="margin-top:8px">หมายเหตุ<input id="eno" value="${esc(a.note||'')}"></label>
+   <div class="row" style="margin-top:8px"><label style="flex-direction:row;align-items:center;gap:6px"><input type="checkbox" id="eact" ${a.active?'checked':''}> ใช้งาน</label>
+   <label style="flex-direction:row;align-items:center;gap:6px"><input type="checkbox" id="ecash" ${a.is_cash?'checked':''}> เป็นเงินสดในมือ (ใช้ทำงบรับ-จ่ายเงินสด)</label></div>
+   <div class="row" style="margin-top:12px"><button class="pri" id="esv">บันทึก</button><button onclick="closeDlg()">ยกเลิก</button></div><div class="err" id="ee"></div>`);
+  $('#esv').onclick=async()=>{const r={name:$('#en').value.trim(),kind:$('#ek').value,grp:$('#eg').value.trim()||null,bank_no:$('#eb').value.trim()||null,note:$('#eno').value.trim()||null,active:$('#eact').checked,is_cash:$('#ecash').checked};
+    if(!r.name){$('#ee').textContent='ต้องระบุชื่อบัญชี';return;}
+    const {error}=n?await sb.from('gl_accounts').insert({...r,code:$('#ec').value.trim()}):await sb.from('gl_accounts').update(r).eq('code',a.code);
+    if(error){$('#ee').textContent=/gl_accounts_code_check/.test(error.message)?'รหัสบัญชีต้องเป็นตัวเลข 8 หลัก':/duplicate/.test(error.message)?'รหัสบัญชีนี้มีอยู่แล้ว':error.message;return;}
+    closeDlg();await loadAcc();accCOA();};
 }
 
 /* ===== ประวัติการแก้ไข ===== */
