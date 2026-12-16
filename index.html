@@ -7,6 +7,8 @@
 <link rel="icon" type="image/png" sizes="32x32" href="favicon-32.png">
 <link rel="icon" type="image/png" sizes="192x192" href="icon-192.png">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="manifest" href="manifest.webmanifest">
+<meta name="theme-color" content="#1f6f4a">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Sarabun:wght@400;600;700&display=swap" rel="stylesheet">
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
@@ -15,6 +17,9 @@
 *{box-sizing:border-box}body{margin:0;font-family:Sarabun,system-ui,sans-serif;background:var(--bg);color:var(--ink);font-size:15px}
 header{background:var(--pri);color:#fff;padding:10px 18px;display:flex;align-items:center;gap:14px;flex-wrap:wrap}
 header h1{font-size:17px;margin:0;font-weight:700;display:flex;align-items:center;gap:10px}header h1 img{width:38px;height:38px;border-radius:50%;background:#fff;padding:2px}header .sp{flex:1}header button{background:transparent;color:#fff;border:1px solid #ffffff80}
+.netchip{font-size:13px;padding:2px 10px;border-radius:99px;background:#ffffff26}.netchip.off{background:#f5b041;color:#3d2600;font-weight:700}
+nav button.na{opacity:.4}
+.offbar{max-width:1180px;margin:10px auto 0;padding:0 16px}.offbar:empty{display:none}.offbar .notice{margin:0;display:flex;gap:10px;align-items:center;flex-wrap:wrap}
 nav{display:flex;gap:4px;padding:8px 14px;background:#fff;border-bottom:1px solid var(--line);flex-wrap:wrap}
 nav button{background:transparent;border:none;padding:8px 12px;border-radius:8px;color:var(--muted);font-weight:600}
 nav button.on{background:var(--pri2);color:var(--pri)}
@@ -123,24 +128,30 @@ function renderBootstrap(){
       renderLogin('สร้างบัญชีผู้ดูแลแล้ว เข้าสู่ระบบได้เลย');}catch(err){$('#be').textContent=err.message}};
 }
 async function start(){
-  const {data:{session}}=await sb.auth.getSession();if(!session)return renderLogin();
+  if(!navigator.onLine)return startOffline();
+  let session=null;try{const r=await sb.auth.getSession();session=r.data.session;if(!session&&r.error&&isNetErr(r.error))return startOffline();}catch(e){return startOffline()}
+  if(!session)return renderLogin();
   const {data,error}=await sb.rpc('my_profile');
+  if(error&&isNetErr(error))return startOffline();
   const p=data&&data[0];
   if(error||!p||!p.active){await sb.auth.signOut();return renderLogin(p&&!p.active?'บัญชีนี้ถูกปิดใช้งาน':'บัญชีนี้ยังไม่ได้รับสิทธิ์ใช้งาน ติดต่อผู้ดูแลระบบ');}
   ME=p;const g=await sb.from('member_groups').select('code,branch_code,name').order('code');
   GROUPS=(g.data||[]).sort((a,b)=>Number(a.code)-Number(b.code));
   const br=await sb.from('branches').select('code,name').order('code');BRANCHES=br.data||[];
   if(!TABS.find(t=>t.k===TAB&&t.roles.includes(ME.role)))TAB='members';
-  shell();
+  OFFLINE=false;OFFLINE_BOOT=false;
+  shell();snapRefresh();syncQueue();
 }
 function shell(){
   $('#app').innerHTML=`<header><h1><img src="logo.png" alt="">${ORG_NAME}</h1><span class="sp"></span>
-  <span>${esc(ME.full_name)} · ${ROLE_TH[ME.role]}</span><button id="pw">เปลี่ยนรหัสผ่าน</button><button id="lo">ออกจากระบบ</button></header>
+  <span class="netchip" id="netchip"></span><span>${esc(ME.full_name)} · ${ROLE_TH[ME.role]}</span><button id="pw">เปลี่ยนรหัสผ่าน</button><button id="lo">ออกจากระบบ</button></header>
   <nav>${TABS.filter(t=>t.roles.includes(ME.role)).map(t=>`<button data-t="${t.k}" class="${t.k===TAB?'on':''}">${t.l}</button>`).join('')}</nav>
-  <main id="main"></main>`;
+  <div class="offbar" id="offbar"></div><main id="main"></main>`;
   document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>{TAB=b.dataset.t;shell()});
-  $('#lo').onclick=async()=>{await sb.auth.signOut();ME=null;renderLogin()};
-  $('#pw').onclick=changePw;
+  $('#lo').onclick=logout;
+  $('#pw').onclick=()=>OFFLINE?alert('เปลี่ยนรหัสผ่านต้องใช้อินเทอร์เน็ต'):changePw();
+  refreshChrome();
+  if(OFFLINE&&!OFFLINE_TABS.includes(TAB))return pageNeedsNet();
   ({members:pageMembers,receive:pageReceive,receipts:pageReceipts,deaths:pageDeaths,payouts:pagePayouts,recon:pageRecon,reports:pageReports,rules:pageRules,users:pageUsers,audit:pageAudit,backup:pageBackup})[TAB]();
 }
 function changePw(){
@@ -154,6 +165,7 @@ const groupOpts=(sel,all=true)=>(all?'<option value="">ทุกกลุ่ม<
 /* ===== ทะเบียนสมาชิก ===== */
 let MF={q:'',g:'',st:'',rev:false,page:0},BEN={};
 async function pageMembers(){
+  if(OFFLINE)return pageMembersOffline();
   $('#main').innerHTML=`<div class="notice">ยอดเงินในระบบตอนนี้เป็น <b>ยอดทดลอง</b> จาก Google Sheet (ณ 30 พ.ย. 69) จะแทนด้วยยอดยกมาที่ถูกต้องหลังปิดบัญชี 31 ธ.ค. 69</div>
   <div class="card"><div id="kpi" class="kpi"></div></div>
   <div class="card"><div class="row">
@@ -211,8 +223,8 @@ async function pageReceive(){
   <div class="row" style="margin-top:10px"><label style="max-width:200px">ประเภทเงิน<select id="rk">${['topup','bill','annual_fee','entry_fee'].map(k=>`<option value="${k}">${KIND_TH[k]}</option>`).join('')}</select></label>
   <label style="max-width:180px">ใส่ยอดเท่ากันทุกคน<input id="ra" type="number" min="0" step="0.01"></label><button id="rfill">ใส่ให้ทุกคน</button><button id="rclr">ล้างยอด</button></div>
   <p class="muted" style="margin:6px 0 0">"ชำระตามใบแจ้งยอด" จะตัดยอดค้างงวดเก่าสุดก่อน ส่วนที่เกินเป็นเงินล่วงหน้าให้อัตโนมัติ ใบเสร็จจะระบุงวดและเลขศพที่ชำระ ส่วน "เงินล่วงหน้า" เป็นเงินฝากไว้ ยังไม่ผูกกับศพใด ระบบจะตัดเมื่อปิดงวดและบันทึกว่าตัดศพใดไว้ในประวัติของสมาชิก</p>
-  <div id="rlist" style="margin-top:12px"><p class="muted">เลือกกลุ่มเพื่อแสดงรายชื่อ</p></div></div>${importCard()}`;
-  bindImport();
+  <div id="rlist" style="margin-top:12px"><p class="muted">เลือกกลุ่มเพื่อแสดงรายชื่อ</p></div></div><div class="card" id="qcard"></div>${OFFLINE?'':importCard()}`;
+  if(!OFFLINE)bindImport();renderQueue();
   $('#rg').onchange=()=>{RCV.g=$('#rg').value;loadRcv()};
   $('#rfill').onclick=()=>{document.querySelectorAll('#rlist input.amt').forEach(i=>i.value=$('#ra').value);sumRcv()};
   $('#rclr').onclick=()=>{document.querySelectorAll('#rlist input.amt').forEach(i=>i.value='');sumRcv()};
@@ -220,6 +232,8 @@ async function pageReceive(){
 }
 async function loadRcv(){
   if(!RCV.g){$('#rlist').innerHTML='';return}
+  const PQ=await pendingByMember();
+  if(OFFLINE){RCV.rows=SNAP.members.filter(m=>m.group_code===RCV.g&&['active','warning','pending'].includes(m.status)).sort((a,b)=>String(a.reg_no).localeCompare(String(b.reg_no),undefined,{numeric:true}));RCV.open={};return drawRcv(RCV.rows,PQ);}
   const {data,error}=await sb.from('v_member_balance').select('id,reg_no,prefix,first_name,last_name,status,advance_now,notice_due').eq('group_code',RCV.g).in('status',['active','warning','pending']).order('reg_no');
   if(error){$('#rlist').innerHTML=`<p class="err">${esc(error.message)}</p>`;return}
   RCV.rows=data;const due=data.filter(x=>+x.notice_due>0).map(x=>x.id);RCV.open={};
@@ -228,10 +242,14 @@ async function loadRcv(){
     (cc||[]).forEach(x=>{const paid=(bl||[]).filter(l=>l.member_id===x.member_id&&l.cycle_id===x.cycles.id).reduce((s,l)=>s+Number(l.amount),0);const left=Number(x.amount)-Number(x.from_advance)-paid;
       if(left>0.004)(RCV.open[x.member_id]=RCV.open[x.member_id]||[]).push({c:x.cycles,left});});
     Object.values(RCV.open).forEach(L=>L.sort((a,b)=>a.c.ym<b.c.ym?-1:1));}
-  $('#rlist').innerHTML=`<div class="scroll"><table><thead><tr><th>เลขทะเบียน</th><th>ชื่อ-สกุล</th><th class="n">ล่วงหน้าคงเหลือ</th><th class="n">ใบแจ้งยอดค้าง</th><th class="n" style="width:150px">จำนวนรับ (บาท)</th></tr></thead><tbody>
-  ${data.map((m,i)=>`<tr><td>${esc(m.reg_no)}</td><td>${esc(nameOf(m))}</td><td class="n">${baht(m.advance_now)}</td><td class="n">${+m.notice_due?baht(m.notice_due)+(RCV.open[m.id]||[]).map(o=>`<br><small class="muted">${esc(cycleLabel(o.c))}: ${baht(o.left)}</small>`).join(''):''}</td><td class="n"><input class="amt" data-i="${i}" type="number" min="0" step="0.01" style="width:120px;text-align:right"></td></tr>`).join('')}
+  drawRcv(data,PQ);
+}
+function drawRcv(data,PQ){
+  const hasP=Object.keys(PQ).length>0;
+  $('#rlist').innerHTML=`${OFFLINE?`<p class="muted">ยอดในตารางเป็นยอดจากสำเนาในเครื่อง ณ ${thDT(SNAP.at)}</p>`:''}<div class="scroll"><table><thead><tr><th>เลขทะเบียน</th><th>ชื่อ-สกุล</th><th class="n">ล่วงหน้าคงเหลือ</th><th class="n">ใบแจ้งยอดค้าง</th>${hasP?'<th class="n">รอส่งเข้าระบบ</th>':''}<th class="n" style="width:150px">จำนวนรับ (บาท)</th></tr></thead><tbody>
+  ${data.map((m,i)=>`<tr><td>${esc(m.reg_no)}</td><td>${esc(nameOf(m))}</td><td class="n">${baht(m.advance_now)}</td><td class="n">${+m.notice_due?baht(m.notice_due)+(RCV.open[m.id]||[]).map(o=>`<br><small class="muted">${esc(cycleLabel(o.c))}: ${baht(o.left)}</small>`).join(''):''}</td>${hasP?`<td class="n">${PQ[m.id]?'<span class="tag w">'+baht(PQ[m.id])+'</span>':''}</td>`:''}<td class="n"><input class="amt" data-i="${i}" type="number" min="0" step="0.01" style="width:120px;text-align:right"></td></tr>`).join('')}
   </tbody></table></div><div class="row" style="margin-top:12px;justify-content:space-between"><b id="rsum">รวม 0 ราย 0.00 บาท</b>
-  <span><label style="display:inline-flex">หมายเหตุ<input id="rn"></label> <button class="pri" id="rsave">ออกใบเสร็จ</button></span></div><div id="rmsg"></div>`;
+  <span><label style="display:inline-flex">หมายเหตุ<input id="rn"></label> <button class="pri" id="rsave">${OFFLINE?'บันทึกรับเงิน (ออฟไลน์)':'ออกใบเสร็จ'}</button></span></div><div id="rmsg"></div>`;
   document.querySelectorAll('#rlist input.amt').forEach(i=>i.oninput=sumRcv);
   $('#rsave').onclick=saveRcv;
 }
@@ -239,13 +257,23 @@ function rcvLines(){return [...document.querySelectorAll('#rlist input.amt')].ma
 function sumRcv(){const l=rcvLines();$('#rsum').textContent=`รวม ${l.length} ราย ${baht(l.reduce((s,x)=>s+x.a,0))} บาท`;}
 async function saveRcv(){
   const l=rcvLines();if(!l.length){$('#rmsg').innerHTML='<p class="err">ยังไม่ได้ใส่จำนวนเงิน</p>';return}
-  const total=l.reduce((s,x)=>s+x.a,0);if(!confirm(`ออกใบเสร็จกลุ่ม ${RCV.g} จำนวน ${l.length} ราย รวม ${baht(total)} บาท ?`))return;
-  $('#rsave').disabled=true;const kind=$('#rk').value;
-  const {data,error}=await sb.rpc('create_receipt',{p_group:RCV.g,p_payer:$('#rp').value.trim(),p_channel:$('#rc').value,p_ref:$('#rr').value.trim(),p_note:$('#rn').value.trim(),
-    p_lines:l.map(x=>({member_id:x.m.id,kind,amount:x.a}))});
-  $('#rsave').disabled=false;
-  if(error){$('#rmsg').innerHTML=`<p class="err">${esc(error.message.includes('receipt_ref_unique')?'เลขอ้างอิงนี้ถูกใช้ไปแล้ว':error.message)}</p>`;return}
-  $('#rmsg').innerHTML=`<p class="ok">ออกใบเสร็จ ${esc(data.receipt_no)} แล้ว</p>`;showReceipt(data.id);loadRcv();
+  const total=l.reduce((s,x)=>s+x.a,0),kind=$('#rk').value;
+  const it={client_id:newId(),user_id:ME.user_id,staff:ME.full_name,group:RCV.g,payer:$('#rp').value.trim(),channel:$('#rc').value,ref:$('#rr').value.trim(),note:$('#rn').value.trim(),
+    lines:l.map(x=>({member_id:x.m.id,kind,amount:x.a,reg_no:x.m.reg_no,name:nameOf(x.m)})),total,date:todayISO(),created_at:new Date().toISOString(),status:'pending'};
+  const dup=await findDup(it).catch(()=>null);
+  if(dup&&!confirm(`รายการนี้เหมือนกับที่บันทึกไว้แล้ว (${dup.offline_no||''} ${thDT(dup.created_at)})\nกลุ่มเดียวกัน คนเดียวกัน ยอดเท่ากัน\n\nถ้าเป็นเงินคนละก้อนจริง กด "ตกลง" เพื่อบันทึกต่อ\nถ้าเผลอกดซ้ำ กด "ยกเลิก"`))return;
+  if(!confirm(OFFLINE?`ตอนนี้ไม่มีอินเทอร์เน็ต\nบันทึกรับเงินกลุ่ม ${RCV.g} จำนวน ${l.length} ราย รวม ${baht(total)} บาท ไว้ในเครื่อง และออกใบรับเงินชั่วคราว\nระบบจะออกใบเสร็จจริงให้เองเมื่อมีเน็ต ?`:`ออกใบเสร็จกลุ่ม ${RCV.g} จำนวน ${l.length} ราย รวม ${baht(total)} บาท ?`))return;
+  $('#rsave').disabled=true;
+  try{
+    if(!OFFLINE){
+      const {data,error}=await sendReceipt(it);
+      if(!error){showReceipt(data.id);await loadRcv();if($('#rmsg'))$('#rmsg').innerHTML=`<p class="ok">ออกใบเสร็จ ${esc(data.receipt_no)} แล้ว</p>`;return}
+      if(!isNetErr(error)){$('#rmsg').innerHTML=`<p class="err">${esc(error.message.includes('receipt_ref_unique')?'เลขอ้างอิงนี้ถูกใช้ไปแล้ว':error.message)}</p>`;return}
+    }
+    it.offline_no=await nextOfflineNo();await IDB.qPut(it);
+    printTemp(it);await loadRcv();renderQueue();refreshChrome();
+    if($('#rmsg'))$('#rmsg').innerHTML=`<p class="ok">บันทึกไว้ในเครื่องแล้ว เลขใบรับเงินชั่วคราว ${esc(it.offline_no)} ระบบจะส่งเข้าและออกใบเสร็จจริงเมื่อมีอินเทอร์เน็ต</p>`;
+  }finally{if($('#rsave'))$('#rsave').disabled=false}
 }
 
 /* ===== งวดและเลขศพ ===== */
@@ -274,7 +302,7 @@ async function showReceipt(id){
   const [{data:r},{data:lines}]=await Promise.all([sb.from('v_receipts').select('*').eq('id',id).single(),
     sb.from('receipt_lines').select('line_no,amount,kind,cycle_id,cycles(ym,totals),members(reg_no,prefix,first_name,last_name)').eq('batch_id',id).order('line_no')]);
   const html=`<div style="text-align:center"><img src="logo.png" alt="" style="width:60px;height:60px;display:block;margin:0 auto 2px"><b style="font-size:16px">${ORG_NAME}</b><br>${r.reverses?'ใบยกเลิกใบเสร็จ':'ใบเสร็จรับเงิน (รวมรายกลุ่ม)'}</div>
-  <p>เลขที่ <b>${esc(r.receipt_no)}</b> &nbsp; วันที่ ${thDate(r.received_on)} &nbsp; กลุ่ม ${esc(r.group_code||'-')}<br>ได้รับเงินจาก ${esc(r.payer_name||'-')} &nbsp; ช่องทาง ${CH_TH[r.channel]}${r.ref?' เลขอ้างอิง '+esc(r.ref):''}${r.note?'<br>หมายเหตุ '+esc(r.note):''}</p>
+  <p>เลขที่ <b>${esc(r.receipt_no)}</b> &nbsp; วันที่ ${thDate(r.received_on)} &nbsp; กลุ่ม ${esc(r.group_code||'-')}<br>ได้รับเงินจาก ${esc(r.payer_name||'-')} &nbsp; ช่องทาง ${CH_TH[r.channel]}${r.ref?' เลขอ้างอิง '+esc(r.ref):''}${r.offline_no?'<br>อ้างอิงใบรับเงินชั่วคราว '+esc(r.offline_no):''}${r.note?'<br>หมายเหตุ '+esc(r.note):''}</p>
   <table style="width:100%"><tr><th>ลำดับ</th><th>เลขทะเบียน</th><th>ชื่อ-สกุล</th><th>รายการ</th><th class="n">จำนวนเงิน</th></tr>
   ${lines.map(l=>`<tr><td>${l.line_no}</td><td>${esc(l.members.reg_no)}</td><td>${esc(nameOf(l.members))}</td><td>${KIND_TH[l.kind]}${l.cycles?'<br><small>'+esc(cycleLabel(l.cycles))+'</small>':''}</td><td class="n">${baht(l.amount)}</td></tr>`).join('')}
   <tr><td colspan="4"><b>รวม ${lines.length} ราย (${bahtText(r.total)})</b></td><td class="n"><b>${baht(r.total)}</b></td></tr></table>
@@ -1235,7 +1263,7 @@ async function loadBackupStatus(){
 }
 function loadXLSX(){return window.XLSX?Promise.resolve():new Promise((ok,no)=>{const s=document.createElement('script');
   s.src='https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js';s.onload=ok;s.onerror=()=>no(new Error('โหลดตัวสร้างไฟล์ Excel ไม่ได้ ตรวจอินเทอร์เน็ต'));document.head.appendChild(s)})}
-async function fetchAll(table,order){let out=[],from=0;
+async function fetchTable(table,order){let out=[],from=0;
   for(;;){let q=sb.from(table).select('*');order.split(',').forEach(c=>q=q.order(c));
     const {data,error}=await q.range(from,from+999);if(error)throw new Error(table+': '+error.message);
     out=out.concat(data);if(data.length<1000)return out;from+=1000;}}
@@ -1247,13 +1275,174 @@ async function exportExcel(){
     ['จ่ายทายาท','payouts','id'],['กองทุน','fund_balances','id'],['กระทบยอดรายวัน','daily_recon','recon_date'],['กติกา','rule_versions','id']];
   try{await loadXLSX();const wb=XLSX.utils.book_new();
     for(const [i,[name,t,o]] of SHEETS.entries()){m.innerHTML=`กำลังดึง ${name} (${i+1}/${SHEETS.length})...`;
-      const rows=(await fetchAll(t,o)).map(r=>{const x={};for(const k in r){const v=r[k];x[k]=v!==null&&typeof v==='object'?JSON.stringify(v):v}return x});
+      const rows=(await fetchTable(t,o)).map(r=>{const x={};for(const k in r){const v=r[k];x[k]=v!==null&&typeof v==='object'?JSON.stringify(v):v}return x});
       XLSX.utils.book_append_sheet(wb,rows.length?XLSX.utils.json_to_sheet(rows):XLSX.utils.aoa_to_sheet([['ไม่มีข้อมูล']]),name.slice(0,31));}
     const d=new Date(),ts=`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}_${String(d.getHours()).padStart(2,'0')}${String(d.getMinutes()).padStart(2,'0')}`;
     XLSX.writeFile(wb,`samakom-data_${ts}.xlsx`,{compression:true});
     m.innerHTML=`<p class="ok">ดาวน์โหลดแล้ว: samakom-data_${ts}.xlsx</p>`;
   }catch(e){m.innerHTML=`<p class="err">${esc(e.message)}</p>`}finally{b.disabled=false}
 }
+
+/* ===== โหมดใช้งานตอนไม่มีอินเทอร์เน็ต =====
+   - ไฟล์หน้าเว็บเก็บในเครื่องด้วย sw.js (เปิดแอปได้แม้ไม่มีเน็ต)
+   - สำเนาทะเบียนและยอดเงิน เก็บใน IndexedDB ของเครื่องนี้ (ไม่รวมเลขบัตร/ที่อยู่) ลบทิ้งเมื่อกดออกจากระบบ
+   - รับเงินตอนออฟไลน์ = เก็บเป็นคิว + ออกใบรับเงินชั่วคราว แล้วส่งเข้าระบบเมื่อมีเน็ต
+   - กันใบเสร็จซ้ำ: ทุกรายการมีรหัส client_id สร้างตอนกดบันทึก ฐานข้อมูลรับรหัสเดียวได้ครั้งเดียว (create_receipt_once) */
+let OFFLINE=false,OFFLINE_BOOT=false,SYNCING=false,SNAP=null;
+const OFFLINE_TABS=['members','receive'];
+const IDB={db:null,
+  open(){return this.db||(this.db=new Promise((ok,no)=>{const r=indexedDB.open('samakom-offline',1);
+    r.onupgradeneeded=()=>{const d=r.result;if(!d.objectStoreNames.contains('kv'))d.createObjectStore('kv');if(!d.objectStoreNames.contains('queue'))d.createObjectStore('queue',{keyPath:'client_id'});};
+    r.onsuccess=()=>ok(r.result);r.onerror=()=>no(r.error);}))},
+  async tx(store,mode,fn){const d=await this.open();return new Promise((ok,no)=>{const t=d.transaction(store,mode);const q=fn(t.objectStore(store));let res;
+    if(q)q.onsuccess=()=>{res=q.result};t.oncomplete=()=>ok(res);t.onerror=()=>no(t.error);t.onabort=()=>no(t.error);})},
+  get(k){return this.tx('kv','readonly',s=>s.get(k))},set(k,v){return this.tx('kv','readwrite',s=>s.put(v,k))},
+  qAll(){return this.tx('queue','readonly',s=>s.getAll()).then(x=>x||[])},qPut(v){return this.tx('queue','readwrite',s=>s.put(v))},qDel(k){return this.tx('queue','readwrite',s=>s.delete(k))},
+  clearAll(){return Promise.all([this.tx('kv','readwrite',s=>s.clear()),this.tx('queue','readwrite',s=>s.clear())])}};
+const isNetErr=e=>!navigator.onLine||/Failed to fetch|NetworkError|Load failed|network request failed|ERR_INTERNET|ERR_NAME|ERR_CONNECTION|timed? ?out/i.test(String((e&&(e.message||e.details||e))||''));
+const newId=()=>crypto.randomUUID?crypto.randomUUID():'10000000-1000-4000-8000-100000000000'.replace(/[018]/g,c=>(c^crypto.getRandomValues(new Uint8Array(1))[0]&15>>c/4).toString(16));
+function storedUserId(){try{const k=Object.keys(localStorage).find(k=>/^sb-.*-auth-token$/.test(k));const v=k&&JSON.parse(localStorage.getItem(k));return (v&&v.user&&v.user.id)||null}catch(e){return null}}
+
+async function startOffline(){
+  let snap=null;try{snap=await IDB.get('snap')}catch(e){}
+  const uid=storedUserId();
+  if(!snap||!uid||snap.user_id!==uid)return renderLogin('ไม่มีอินเทอร์เน็ต และเครื่องนี้ยังไม่มีข้อมูลเก็บไว้ใช้ตอนออฟไลน์ (ต้องเข้าสู่ระบบตอนมีเน็ตบนเครื่องนี้ก่อนอย่างน้อยหนึ่งครั้ง)');
+  SNAP=snap;ME=snap.me;GROUPS=snap.groups||[];BRANCHES=snap.branches||[];OFFLINE=true;OFFLINE_BOOT=true;
+  if(!OFFLINE_TABS.includes(TAB))TAB='members';shell();
+}
+async function fetchRows(build){const rows=[];for(let i=0;;i+=1000){const {data,error}=await build().range(i,i+999);if(error)throw error;rows.push(...data);if(data.length<1000)break;}return rows;}
+// ดาวน์โหลดสำเนาข้อมูลไว้ในเครื่อง (อัตโนมัติเมื่อเข้าระบบ ถ้าสำเนาเก่าเกิน 4 ชั่วโมง)
+async function snapRefresh(force){
+  if(OFFLINE||!ME)return;
+  try{
+    const old=SNAP||await IDB.get('snap');
+    if(!force&&old&&old.user_id===ME.user_id&&Date.now()-old.at<4*3600e3){SNAP=old;refreshChrome();return}
+    if(old&&old.user_id!==ME.user_id){SNAP=null;await IDB.set('snap',null);}
+    const members=await fetchRows(()=>sb.from('v_member_balance').select('id,reg_no,group_code,branch_code,prefix,first_name,last_name,status,advance_now,arrears_carried,notice_due,needs_review').order('id'));
+    const bens=await fetchRows(()=>sb.from('beneficiaries').select('id,member_id,priority,full_name,relation').order('id'));
+    SNAP={at:Date.now(),user_id:ME.user_id,me:ME,groups:GROUPS,branches:BRANCHES,members,bens};await IDB.set('snap',SNAP);
+  }catch(e){console.warn('เก็บสำเนาออฟไลน์ไม่สำเร็จ',e)}
+  refreshChrome();
+}
+async function pendingByMember(){const m={};try{(await IDB.qAll()).filter(x=>x.status!=='done').forEach(it=>it.lines.forEach(l=>m[l.member_id]=(m[l.member_id]||0)+Number(l.amount)))}catch(e){}return m;}
+const sigOf=it=>it.group+'|'+it.lines.map(l=>l.member_id+':'+Number(l.amount)).sort().join(',');
+async function findDup(it){const s=sigOf(it);return (await IDB.qAll()).find(q=>sigOf(q)===s&&(q.status!=='done'||Date.now()-Date.parse(q.created_at)<24*3600e3));}
+async function nextOfflineNo(){
+  let dev=localStorage.getItem('samakom-device');if(!dev){dev=Math.random().toString(36).slice(2,5).toUpperCase();localStorage.setItem('samakom-device',dev);}
+  const d=todayISO().slice(2).replace(/-/g,'');const c=(await IDB.get('offseq'))||{};const n=c.d===d?c.n+1:1;await IDB.set('offseq',{d,n});
+  return `OFF-${dev}-${d}-${String(n).padStart(3,'0')}`;
+}
+function sendReceipt(it){return sb.rpc('create_receipt_once',{p_client:it.client_id,p_group:it.group,p_payer:it.payer,p_channel:it.channel,p_ref:it.ref,p_note:it.note,
+  p_lines:it.lines.map(x=>({member_id:x.member_id,kind:x.kind,amount:x.amount})),p_date:it.date,p_offline_no:it.offline_no||null});}
+// ส่งรายการที่ค้างในเครื่องเข้าระบบ (ทำเองเมื่อกลับมาออนไลน์ และทุก 1 นาที)
+async function syncQueue(manual){
+  if(SYNCING||OFFLINE||!ME)return;SYNCING=true;let ok=0,bad=0,stop='';
+  const run=async()=>{
+    const Q=(await IDB.qAll()).filter(x=>x.user_id===ME.user_id&&(x.status==='pending'||(manual&&x.status==='error'))).sort((a,b)=>a.created_at<b.created_at?-1:1);
+    for(const it of Q){
+      const {data,error}=await sendReceipt(it);
+      if(error){
+        if(isNetErr(error)){stop='ยังเชื่อมต่อไม่ได้';break}
+        if(/JWT|token|not authenticated|401/i.test(error.message)){stop='ต้องเข้าสู่ระบบใหม่ก่อนส่ง';break}
+        it.status='error';it.error=error.message.includes('receipt_ref_unique')?'เลขอ้างอิงนี้ถูกใช้ไปแล้วในใบเสร็จอื่น':error.message;await IDB.qPut(it);bad++;continue;}
+      Object.assign(it,{status:'done',error:null,receipt_id:data.id,receipt_no:data.receipt_no,synced_at:new Date().toISOString()});await IDB.qPut(it);ok++;
+    }
+    for(const it of await IDB.qAll())if(it.status==='done'&&Date.now()-Date.parse(it.synced_at)>7*864e5)await IDB.qDel(it.client_id);
+  };
+  try{if(navigator.locks)await navigator.locks.request('samakom-sync',run);else await run();}catch(e){console.warn(e)}finally{SYNCING=false}
+  if(ok)snapRefresh(true);
+  refreshChrome();if($('#qcard'))renderQueue();
+  if(manual)alert(`ส่งเข้าระบบสำเร็จ ${ok} รายการ`+(bad?`\nมีปัญหา ${bad} รายการ (ดูในรายการรอส่ง)`:'')+(stop?`\n${stop}`:''));
+  else if(ok&&TAB==='receive'&&RCV.g)loadRcv();
+}
+async function refreshChrome(){
+  const chip=$('#netchip'),bar=$('#offbar');if(!chip||!bar)return;
+  let Q=[];try{Q=(await IDB.qAll()).filter(x=>x.status!=='done')}catch(e){}
+  const pend=Q.filter(x=>x.status==='pending').length,err=Q.filter(x=>x.status==='error').length;
+  chip.className='netchip'+(OFFLINE?' off':'');chip.textContent=OFFLINE?'ออฟไลน์':'ออนไลน์';
+  document.querySelectorAll('nav button').forEach(b=>{const na=OFFLINE&&!OFFLINE_TABS.includes(b.dataset.t);b.classList.toggle('na',na);b.title=na?'ต้องใช้อินเทอร์เน็ต':''});
+  const qtxt=pend?` มีรายการรับเงินรอส่งเข้าระบบ <b>${pend}</b> รายการ`:'';
+  if(OFFLINE)bar.innerHTML=`<div class="notice"><span><b>ไม่มีอินเทอร์เน็ต</b> กำลังใช้ข้อมูลที่เก็บไว้ในเครื่อง ณ ${SNAP?thDT(SNAP.at):'-'} ดูทะเบียนและบันทึกรับเงินได้ ระบบจะส่งเข้าเองเมื่อมีเน็ต${qtxt}</span><button id="obRetry">ลองเชื่อมต่อใหม่</button></div>`;
+  else if(pend||err)bar.innerHTML=`<div class="notice"><span>${qtxt}${err?` มีรายการที่ส่งไม่ผ่าน <b>${err}</b> รายการ ต้องตรวจ (เมนูรับเงิน)`:''}</span>${pend?'<button id="obSync">ส่งตอนนี้</button>':''}</div>`;
+  else bar.innerHTML='';
+  if($('#obRetry'))$('#obRetry').onclick=goOnline;
+  if($('#obSync'))$('#obSync').onclick=()=>syncQueue(true);
+}
+async function goOnline(){
+  if(!navigator.onLine){alert('ยังไม่มีอินเทอร์เน็ต');return}
+  if(OFFLINE_BOOT){start();return}
+  OFFLINE=false;shell();syncQueue();
+}
+function pageNeedsNet(){$('#main').innerHTML=`<div class="card"><h2>เมนูนี้ต้องใช้อินเทอร์เน็ต</h2><p>ตอนไม่มีเน็ตใช้ได้ 2 เมนู คือ <b>ทะเบียนสมาชิก</b> (ดูจากสำเนาในเครื่อง) และ <b>รับเงิน</b> (บันทึกไว้ก่อน แล้วส่งเข้าระบบเมื่อมีเน็ต)</p></div>`;}
+async function logout(){
+  let Q=[];try{Q=(await IDB.qAll()).filter(x=>x.status!=='done')}catch(e){}
+  if(Q.length){alert(`ยังมีรายการรับเงินที่ยังไม่ได้ส่งเข้าระบบ ${Q.length} รายการ\nกรุณาต่ออินเทอร์เน็ตแล้วกด "ส่งตอนนี้" ให้เสร็จก่อนออกจากระบบ`);return}
+  try{await IDB.clearAll()}catch(e){}SNAP=null;OFFLINE=false;OFFLINE_BOOT=false;
+  try{await sb.auth.signOut()}catch(e){}
+  Object.keys(localStorage).filter(k=>/^sb-.*-auth-token$/.test(k)).forEach(k=>localStorage.removeItem(k));
+  ME=null;renderLogin();
+}
+// รายการรอส่ง (แสดงในเมนูรับเงิน)
+async function renderQueue(){
+  const box=$('#qcard');if(!box)return;
+  const all=(await IDB.qAll().catch(()=>[])).sort((a,b)=>a.created_at<b.created_at?1:-1);
+  const open=all.filter(x=>x.status!=='done'),done=all.filter(x=>x.status==='done');
+  if(!all.length){box.innerHTML=`<h2>รายการรับเงินที่บันทึกตอนไม่มีเน็ต</h2><p class="muted">ไม่มีรายการค้างส่ง ถ้าเน็ตหลุดระหว่างรับเงิน ระบบจะเก็บรายการไว้ในเครื่องและส่งเข้าให้เองเมื่อเน็ตกลับมา</p>`;return}
+  const st=x=>x.status==='pending'?'<span class="tag w">รอส่ง</span>':x.status==='error'?`<span class="tag b">ส่งไม่ผ่าน</span><br><small class="err">${esc(x.error)}</small>`:`<span class="tag">ส่งแล้ว</span> ${esc(x.receipt_no||'')}`;
+  const row=x=>`<tr><td>${esc(x.offline_no||'-')}</td><td>${thDT(x.created_at)}</td><td>กลุ่ม ${esc(x.group)}</td><td class="n">${x.lines.length}</td><td class="n">${baht(x.total)}</td><td>${st(x)}</td>
+    <td><button data-qp="${x.client_id}">ใบชั่วคราว</button>${x.status==='done'&&!OFFLINE?` <button data-qr="${x.receipt_id}">ใบเสร็จจริง</button>`:''}${x.status==='error'?` <button class="bad" data-qd="${x.client_id}">ลบรายการ</button>`:''}</td></tr>`;
+  box.innerHTML=`<h2>รายการรับเงินที่บันทึกตอนไม่มีเน็ต</h2>
+  <div class="row" style="margin-bottom:8px"><span class="muted" style="flex:1">ค้างส่ง ${open.length} รายการ · ส่งแล้วใน 7 วัน ${done.length} รายการ</span>${!OFFLINE&&open.length?'<button class="pri" id="qsync">ส่งตอนนี้</button>':''}</div>
+  <div class="scroll"><table><thead><tr><th>เลขใบชั่วคราว</th><th>บันทึกเมื่อ</th><th>กลุ่ม</th><th class="n">ราย</th><th class="n">รวม (บาท)</th><th>สถานะ</th><th></th></tr></thead><tbody>${all.map(row).join('')}</tbody></table></div>`;
+  if($('#qsync'))$('#qsync').onclick=()=>syncQueue(true);
+  const byId=id=>all.find(x=>x.client_id===id);
+  box.querySelectorAll('[data-qp]').forEach(b=>b.onclick=()=>printTemp(byId(b.dataset.qp)));
+  box.querySelectorAll('[data-qr]').forEach(b=>b.onclick=()=>showReceipt(b.dataset.qr));
+  box.querySelectorAll('[data-qd]').forEach(b=>b.onclick=async()=>{const x=byId(b.dataset.qd);
+    if(!confirm(`ลบรายการ ${x.offline_no} (${baht(x.total)} บาท) ออกจากเครื่อง?\nเงินก้อนนี้ยังไม่เข้าระบบ ต้องบันทึกรับเงินใหม่ให้ถูกต้องเอง`))return;await IDB.qDel(x.client_id);renderQueue();refreshChrome();if(RCV.g)loadRcv();});
+}
+function printTemp(it){
+  const html=`<div style="text-align:center"><img src="logo.png" alt="" style="width:60px;height:60px;display:block;margin:0 auto 2px"><b style="font-size:16px">${ORG_NAME}</b><br>ใบรับเงินชั่วคราว (บันทึกขณะไม่มีอินเทอร์เน็ต)</div>
+  <p>เลขที่ <b>${esc(it.offline_no)}</b> &nbsp; วันที่ ${thDate(it.date)} &nbsp; กลุ่ม ${esc(it.group||'-')}<br>ได้รับเงินจาก ${esc(it.payer||'-')} &nbsp; ช่องทาง ${CH_TH[it.channel]}${it.ref?' เลขอ้างอิง '+esc(it.ref):''}${it.note?'<br>หมายเหตุ '+esc(it.note):''}</p>
+  <table style="width:100%"><tr><th>ลำดับ</th><th>เลขทะเบียน</th><th>ชื่อ-สกุล</th><th>รายการ</th><th class="n">จำนวนเงิน</th></tr>
+  ${it.lines.map((l,i)=>`<tr><td>${i+1}</td><td>${esc(l.reg_no)}</td><td>${esc(l.name)}</td><td>${KIND_TH[l.kind]}</td><td class="n">${baht(l.amount)}</td></tr>`).join('')}
+  <tr><td colspan="4"><b>รวม ${it.lines.length} ราย (${bahtText(it.total)})</b></td><td class="n"><b>${baht(it.total)}</b></td></tr></table>
+  <p style="font-size:12px;margin-top:10px">ใบนี้เป็นหลักฐานรับเงินชั่วคราว ใบเสร็จฉบับจริงจะออกเมื่อระบบส่งข้อมูลเข้าเรียบร้อย โปรดเก็บใบนี้ไว้เพื่อแลกใบเสร็จจริง${it.receipt_no?` (ออกใบเสร็จจริงแล้ว เลขที่ ${esc(it.receipt_no)})`:''}</p>
+  <p style="margin-top:24px">ลงชื่อ ........................................ ผู้รับเงิน (${esc(it.staff||'')})</p>`;
+  $('#receiptPrint').innerHTML=html;
+  openDlg(`${html}<div class="row" style="margin-top:12px"><button class="pri" onclick="window.print()">พิมพ์</button><button onclick="closeDlg()">ปิด</button></div>`);
+}
+// ทะเบียนสมาชิกจากสำเนาในเครื่อง
+let OMF={q:'',g:'',st:'',page:0};
+function pageMembersOffline(){
+  const M=SNAP.members,cnt=s=>M.filter(m=>m.status===s).length;
+  $('#main').innerHTML=`<div class="card"><div class="kpi"><div><span class="muted">สมาชิกทั้งหมด</span><b>${M.length.toLocaleString()}</b></div><div><span class="muted">สถานะปกติ</span><b>${cnt('active').toLocaleString()}</b></div>
+  <div><span class="muted">ใบสมัครรออนุมัติ</span><b>${cnt('pending').toLocaleString()}</b></div><div><span class="muted">ข้อมูล ณ</span><b style="font-size:15px">${thDT(SNAP.at)}</b></div></div></div>
+  <div class="card"><div class="row"><label>ค้นหา (ชื่อ สกุล หรือเลขทะเบียน)<input id="mq" value="${esc(OMF.q)}"></label>
+   <label style="max-width:160px">กลุ่ม<select id="mg">${groupOpts(OMF.g)}</select></label>
+   <label style="max-width:170px">สถานะ<select id="ms"><option value="">ทุกสถานะ</option>${Object.entries(STATUS_TH).map(([k,v])=>`<option value="${k}" ${k===OMF.st?'selected':''}>${v}</option>`).join('')}</select></label></div>
+   <div id="mlist" style="margin-top:12px"></div></div>`;
+  const go=()=>{OMF={q:$('#mq').value.trim(),g:$('#mg').value,st:$('#ms').value,page:0};drawMembersOffline()};
+  let t;$('#mq').oninput=()=>{clearTimeout(t);t=setTimeout(go,250)};$('#mg').onchange=go;$('#ms').onchange=go;drawMembersOffline();
+}
+function drawMembersOffline(){
+  if(!SNAP._ben){SNAP._ben={};(SNAP.bens||[]).slice().sort((a,b)=>a.priority-b.priority).forEach(b=>(SNAP._ben[b.member_id]=SNAP._ben[b.member_id]||[]).push(b));}
+  const q=OMF.q.toLowerCase(),num=/^\d+$/.test(q);
+  const L=SNAP.members.filter(m=>(!OMF.g||m.group_code===OMF.g)&&(!OMF.st||m.status===OMF.st)&&(!q||(num?String(m.reg_no)===q:(`${m.first_name||''} ${m.last_name||''}`).toLowerCase().includes(q))))
+    .sort((a,b)=>Number(a.group_code)-Number(b.group_code)||String(a.reg_no).localeCompare(String(b.reg_no),undefined,{numeric:true}));
+  const per=100,pages=Math.ceil(L.length/per),rows=L.slice(OMF.page*per,OMF.page*per+per);
+  $('#mlist').innerHTML=`<p class="muted">พบ ${L.length.toLocaleString()} ราย (ข้อมูลในเครื่อง ดูรายละเอียดเพิ่ม/แก้ไขได้เมื่อมีเน็ต)</p><div class="scroll"><table><thead><tr><th>กลุ่ม</th><th>เลขทะเบียน</th><th>ชื่อ-สกุล</th><th>สถานะ</th><th>ผู้รับผลประโยชน์ (ตามลำดับ)</th><th class="n">ล่วงหน้าคงเหลือ</th><th class="n">ใบแจ้งยอดค้าง</th><th class="n">ค้างยกมา</th></tr></thead><tbody>
+  ${rows.map(m=>`<tr><td>${esc(m.group_code)}</td><td>${esc(m.reg_no)}</td><td>${esc(nameOf(m))}</td><td><span class="tag ${m.status==='active'?'':m.status==='deceased'?'g':'b'}">${STATUS_TH[m.status]}</span></td>
+   <td style="font-size:13px">${(SNAP._ben[m.id]||[]).map((b,i)=>`${i+1}. ${esc(b.full_name)}${b.relation?' ('+esc(b.relation)+')':''}`).join('<br>')||'<span class="muted">ยังไม่ระบุ</span>'}</td>
+   <td class="n">${baht(m.advance_now)}</td><td class="n">${+m.notice_due?baht(m.notice_due):''}</td><td class="n">${baht(m.arrears_carried)}</td></tr>`).join('')}</tbody></table></div>
+  <div class="row" style="margin-top:8px">${OMF.page>0?'<button id="pp">ก่อนหน้า</button>':''}<span class="muted">หน้า ${OMF.page+1} / ${pages||1}</span>${OMF.page<pages-1?'<button id="np2">ถัดไป</button>':''}</div>`;
+  if($('#pp'))$('#pp').onclick=()=>{OMF.page--;drawMembersOffline()};if($('#np2'))$('#np2').onclick=()=>{OMF.page++;drawMembersOffline()};
+}
+window.addEventListener('online',()=>{if(!ME)return;if(OFFLINE)goOnline();else syncQueue();});
+window.addEventListener('offline',async()=>{if(!ME||OFFLINE)return;if(!SNAP){try{SNAP=await IDB.get('snap')}catch(e){}}
+  if(SNAP&&SNAP.user_id===ME.user_id){OFFLINE=true;if(OFFLINE_TABS.includes(TAB))refreshChrome();else shell();}});
+setInterval(()=>{if(ME&&!OFFLINE&&navigator.onLine)syncQueue();},60000);
+if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js').catch(e=>console.warn('sw',e));
 
 sb.auth.onAuthStateChange((ev)=>{if(ev==='SIGNED_OUT'){ME=null;renderLogin()}});
 start();
