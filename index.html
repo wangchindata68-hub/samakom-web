@@ -1340,71 +1340,133 @@ async function drawFS(){
   }}catch(e){out.innerHTML=`<p class="err">${esc(e.message)}</p>`;}
 }
 
-/* ---------- สมุดรายวัน ---------- */
+/* ---------- สมุดรายวัน: บันทึกรายรับ / รายจ่าย / โอนเงิน / ปรับปรุงบัญชี ---------- */
+const GLK_TH={income:'รายรับ',expense:'รายจ่าย',transfer:'โอน/ฝาก/ถอน',adjust:'ปรับปรุงบัญชี',general:'บันทึกทั่วไป'};
+const KIND_TAG={income:'',expense:'w',transfer:'g',adjust:'b',general:'g'};
+const entryType=e=>e.source==='manual'?GLK_TH[e.entry_kind||'general']:SRC_TH[e.source];
 async function accJV(){
-  $('#accout').innerHTML=`<div class="card"><div class="row">${dateRange()}<label style="max-width:180px">ที่มา<select id="asrc"><option value="">ทั้งหมด</option>${Object.entries(SRC_TH).map(([k,l])=>`<option value="${k}">${l}</option>`).join('')}</select></label>
-   <button class="pri" id="ago">แสดง</button>${can('admin','approver','cashier')?'<button id="anew">+ บันทึกรายการ</button>':''}</div><div id="jvout" style="margin-top:8px"></div></div>`;
-  $('#ago').onclick=drawJV;if($('#anew'))$('#anew').onclick=()=>jvForm();drawJV();
+  const staff=can('admin','approver','cashier'),mgr=can('admin','approver');
+  $('#accout').innerHTML=`<div class="card">
+   ${staff?`<div class="row" style="margin-bottom:10px"><button class="pri" data-new="income">+ บันทึกรายรับ</button><button class="pri" data-new="expense">+ บันทึกรายจ่าย</button>
+    <button data-new="transfer">+ โอน / ฝาก / ถอนเงิน</button>${mgr?'<button class="bad" data-new="adjust">ปรับปรุงบัญชี (แก้รายการผิด)</button>':''}</div>
+    <p class="muted" style="margin:0 0 10px">รับเงินค่าสงเคราะห์ ค่าบำรุง ค่าสมัคร ให้ออกใบเสร็จที่เมนู "รับเงิน" ระบบลงบัญชีให้เอง หน้านี้ใช้กับรายการอื่น เช่น ดอกเบี้ยรับ เงินบริจาค ค่าใช้จ่ายสำนักงาน</p>`:''}
+   <div class="row">${dateRange()}<label style="max-width:190px">ประเภท<select id="asrc"><option value="">ทั้งหมด</option>
+    ${Object.entries(GLK_TH).map(([k,l])=>`<option value="k:${k}">${l}</option>`).join('')}${['receipt','payout','reversal','opening','import','closing'].map(k=>`<option value="${k}">${SRC_TH[k]}</option>`).join('')}</select></label>
+   <button id="ago">แสดง</button></div><div id="jvout" style="margin-top:8px"></div></div>`;
+  $('#ago').onclick=drawJV;document.querySelectorAll('[data-new]').forEach(b=>b.onclick=()=>b.dataset.new==='adjust'?adjustForm():b.dataset.new==='transfer'?transferForm():cashForm(b.dataset.new));drawJV();
 }
 let JV=[];
 async function drawJV(){
   const out=$('#jvout');try{readRange();}catch(e){out.innerHTML=`<p class="err">${e.message}</p>`;return;}
   out.innerHTML='<p class="muted">กำลังโหลด...</p>';
-  let q=sb.from('gl_entries').select('id,entry_no,entry_date,description,source,doc_ref,reverses,created_at,gl_lines(line_no,account_code,debit,credit,memo)').gte('entry_date',ACCT.from).lte('entry_date',ACCT.to);
-  if($('#asrc').value)q=q.eq('source',$('#asrc').value);
+  let q=sb.from('gl_entries').select('id,entry_no,entry_date,description,source,entry_kind,adjusts,doc_ref,reverses,created_at,gl_lines(line_no,account_code,debit,credit,memo)').gte('entry_date',ACCT.from).lte('entry_date',ACCT.to);
+  const f=$('#asrc').value;if(f.startsWith('k:'))q=q.eq('source','manual').eq('entry_kind',f.slice(2));else if(f)q=q.eq('source',f);
   const {data,error}=await q.order('entry_date',{ascending:false}).order('entry_no',{ascending:false}).limit(500);
   if(error){out.innerHTML=`<p class="err">${esc(error.message)}</p>`;return;}
-  JV=data;const rev=new Set(data.filter(e=>e.reverses).map(e=>e.reverses));
-  out.innerHTML=tbl('jvtab',[['เลขที่'],['วันที่'],['รายการ'],['ที่มา'],['เอกสาร'],['จำนวนเงิน',1],['']],
-    data.map(e=>[esc(e.entry_no),thDate(e.entry_date),esc(e.description)+(rev.has(e.id)?' <span class="tag b">กลับรายการแล้ว</span>':''),`<span class="tag ${e.source==='manual'?'w':e.source==='reversal'?'b':''}">${SRC_TH[e.source]}</span>`,esc(e.doc_ref||''),
+  JV=data;const rev=new Set(data.filter(e=>e.reverses).map(e=>e.reverses)),adj=new Set(data.filter(e=>e.adjusts).map(e=>e.adjusts));
+  out.innerHTML=tbl('jvtab',[['เลขที่'],['วันที่'],['ประเภท'],['รายการ'],['เอกสาร'],['จำนวนเงิน',1],['']],
+    data.map(e=>[esc(e.entry_no),thDate(e.entry_date),`<span class="tag ${e.source==='manual'?KIND_TAG[e.entry_kind||'general']:e.source==='reversal'?'b':''}">${esc(entryType(e))}</span>`,
+      esc(e.description)+(rev.has(e.id)?' <span class="tag b">กลับรายการแล้ว</span>':'')+(adj.has(e.id)?' <span class="tag b">มีรายการปรับปรุง</span>':''),esc(e.doc_ref||''),
       baht(e.gl_lines.reduce((s,l)=>s+(+l.debit),0)),`<button data-jv="${e.id}">ดู</button>`]))+(data.length===500?'<p class="muted">แสดง 500 รายการล่าสุด ให้เลือกช่วงวันที่ให้แคบลง</p>':'');
   out.querySelectorAll('[data-jv]').forEach(b=>b.onclick=()=>jvView(b.dataset.jv));
 }
-function jvView(id){const e=JV.find(x=>x.id===id);if(!e)return;const L=[...e.gl_lines].sort((a,b)=>a.line_no-b.line_no);
-  const reversed=JV.some(x=>x.reverses===id);
-  openDlg(`<h2>${esc(e.entry_no)} <span class="tag">${SRC_TH[e.source]}</span></h2><p>${thDate(e.entry_date)} · ${esc(e.description)}${e.doc_ref?' · เอกสาร '+esc(e.doc_ref):''}</p>
+async function jvView(id){const e=JV.find(x=>x.id===id);if(!e)return;const L=[...e.gl_lines].sort((a,b)=>a.line_no-b.line_no);
+  const reversed=JV.some(x=>x.reverses===id),mgr=can('admin','approver');
+  let ref='';if(e.adjusts||e.reverses){const {data:o}=await sb.from('gl_entries').select('entry_no,entry_date,description').eq('id',e.adjusts||e.reverses).maybeSingle();if(o)ref=`<p class="notice">ปรับปรุง/แก้ไขรายการ ${esc(o.entry_no)} วันที่ ${thDate(o.entry_date)} · ${esc(o.description)}</p>`;}
+  const {data:kids}=await sb.from('gl_entries').select('entry_no,entry_date,description').or(`adjusts.eq.${id},reverses.eq.${id}`);
+  openDlg(`<h2>${esc(e.entry_no)} <span class="tag">${esc(entryType(e))}</span></h2><p>${thDate(e.entry_date)} · ${esc(e.description)}${e.doc_ref?' · เอกสาร '+esc(e.doc_ref):''}</p>${ref}
    <table><thead><tr><th>รหัส</th><th>ชื่อบัญชี</th><th>คำอธิบาย</th><th class="n">เดบิต</th><th class="n">เครดิต</th></tr></thead><tbody>
    ${L.map(l=>`<tr><td>${l.account_code}</td><td>${esc(accName(l.account_code))}</td><td class="muted">${esc(l.memo||'')}</td><td class="n">${+l.debit?baht(l.debit):''}</td><td class="n">${+l.credit?baht(l.credit):''}</td></tr>`).join('')}</tbody>
    <tfoot><tr><th colspan="3">รวม</th><th class="n">${baht(L.reduce((s,l)=>s+(+l.debit),0))}</th><th class="n">${baht(L.reduce((s,l)=>s+(+l.credit),0))}</th></tr></tfoot></table>
-   ${e.source==='manual'&&!reversed&&can('admin','approver')?`<h3>กลับรายการ (แก้ไขรายการที่บันทึกผิด)</h3><div class="row"><label style="max-width:170px">วันที่<input type="date" id="rvd" value="${todayISO()}"></label><label>เหตุผล<input id="rvr"></label><button class="bad" id="rvgo">กลับรายการ</button></div><div class="err" id="rve"></div>`:''}
+   ${(kids||[]).length?`<p class="notice">มีรายการแก้ไขแล้ว: ${kids.map(k=>esc(k.entry_no)+' ('+thDate(k.entry_date)+')').join(', ')}</p>`:''}
+   ${mgr&&!['opening','import','closing'].includes(e.source)?`<h3>ถ้ารายการนี้บันทึกผิด</h3><div class="row"><button id="vadj">ปรับปรุงบัญชี (ย้ายยอดไปบัญชีที่ถูก หรือแก้จำนวนเงิน)</button></div>
+     ${e.source==='manual'&&!reversed?`<div class="row" style="margin-top:8px"><label style="max-width:170px">วันที่<input type="date" id="rvd" value="${todayISO()}"></label><label>เหตุผล<input id="rvr" placeholder="เช่น บันทึกซ้ำ"></label><button class="bad" id="rvgo">กลับรายการทั้งรายการ</button></div>`:''}
+     ${e.source!=='manual'?'<p class="muted">รายการนี้ระบบลงให้อัตโนมัติ ถ้าใบเสร็จผิดให้ยกเลิกที่เมนูใบเสร็จ ถ้าบัญชีผิดให้ใช้ปรับปรุงบัญชี</p>':''}<div class="err" id="rve"></div>`:''}
    <div class="row" style="margin-top:12px"><button onclick="closeDlg()">ปิด</button></div>`);
+  if($('#vadj'))$('#vadj').onclick=()=>adjustForm(e);
   if($('#rvgo'))$('#rvgo').onclick=async()=>{const {data,error}=await sb.rpc('gl_reverse_entry',{p_id:id,p_date:$('#rvd').value,p_reason:$('#rvr').value});
     if(error){$('#rve').textContent=error.message;return;}closeDlg();alert('บันทึกกลับรายการแล้ว เลขที่ '+data.entry_no);drawJV();};
 }
-const JV_TPL=[
- ['รับดอกเบี้ยเงินฝาก',[{a:'',dr:1,m:'เงินฝากที่ได้รับดอกเบี้ย'},{a:'',cr:1,m:'ดอกเบี้ยรับ'}],a=>[a.kind==='asset'&&!!a.bank_no,a.kind==='income'&&/ดอกเบี้ย/.test(a.name)]],
- ['จ่ายค่าใช้จ่ายเป็นเงินสด',[{a:'',dr:1},{a:'11011001',cr:1}],a=>[a.kind==='expense',null]],
- ['จ่ายค่าใช้จ่ายจากบัญชีเงินฝาก',[{a:'',dr:1},{a:'',cr:1}],a=>[a.kind==='expense',a.kind==='asset'&&!!a.bank_no]],
- ['นำเงินสดฝากบัญชี',[{a:'',dr:1},{a:'11011001',cr:1}],a=>[a.kind==='asset'&&!!a.bank_no,null]],
- ['ถอนเงินฝากเป็นเงินสด',[{a:'11011001',dr:1},{a:'',cr:1}],a=>[null,a.kind==='asset'&&!!a.bank_no]],
- ['โอนระหว่างบัญชีเงินฝาก',[{a:'',dr:1},{a:'',cr:1}],a=>[a.kind==='asset'&&!!a.bank_no,a.kind==='asset'&&!!a.bank_no]],
- ['รับเงินบริจาค (เงินสด)',[{a:'11011001',dr:1},{a:'48990000',cr:1}],a=>[null,null]],
- ['หลายบรรทัด (กำหนดเอง)',[{a:''},{a:''}],a=>[null,null]]];
-function jvForm(){
-  openDlg(`<h2>บันทึกรายการบัญชี</h2><div class="row"><label style="max-width:250px">แบบรายการ<select id="jtp">${JV_TPL.map((t,i)=>`<option value="${i}">${t[0]}</option>`).join('')}</select></label>
-   <label style="max-width:170px">วันที่<input type="date" id="jd" value="${todayISO()}" min="${GLS.lock_date?addDay(GLS.lock_date.value):''}" max="${todayISO()}"></label><label style="max-width:180px">เลขที่เอกสาร<input id="jr" placeholder="เช่น ใบสำคัญจ่าย"></label></div>
-   <label style="margin-top:8px">คำอธิบายรายการ<input id="jds" placeholder="เช่น จ่ายค่าเครื่องเขียน ร้าน... "></label>
-   <div style="margin-top:8px"><table><thead><tr><th>บัญชี</th><th class="n" style="width:130px">เดบิต</th><th class="n" style="width:130px">เครดิต</th><th>คำอธิบาย</th><th></th></tr></thead><tbody id="jl"></tbody>
-   <tfoot><tr><th><button type="button" id="jadd">+ เพิ่มบรรทัด</button></th><th class="n" id="jtd"></th><th class="n" id="jtc"></th><th colspan="2" id="jdf"></th></tr></tfoot></table></div>
-   <div class="row" style="margin-top:12px"><button class="pri" id="jsave">บันทึก</button><button onclick="closeDlg()">ยกเลิก</button></div>
-   <p class="muted">บันทึกแล้วแก้ไขหรือลบไม่ได้ ถ้าผิดให้คนอนุมัติ/ผู้ดูแลกด "กลับรายการ" แล้วบันทึกใหม่</p><div class="err" id="je"></div>`);
-  const row=(l,f)=>`<tr><td><select class="ja" style="width:100%">${accOpts(l.a,f)}</select></td><td><input class="jdr" type="number" step="0.01" min="0" style="width:100%;text-align:right" ${l.cr?'disabled':''}></td>
-    <td><input class="jcr" type="number" step="0.01" min="0" style="width:100%;text-align:right" ${l.dr?'disabled':''}></td><td><input class="jm" style="width:100%" value="${esc(l.m||'')}"></td><td><button type="button" class="jx">ลบ</button></td></tr>`;
+const isMoney=a=>a.kind==='asset'&&(a.is_cash||!!a.bank_no);
+const moneyOpts=sel=>ACC.filter(a=>a.active&&isMoney(a)).map(a=>`<option value="${a.code}" ${a.code===sel?'selected':''}>${a.is_cash?'เงินสด':'บัญชี '+esc(a.bank_no)} · ${esc(a.name)}</option>`).join('');
+const minDate=()=>GLS.lock_date?addDay(GLS.lock_date.value):'';
+const dateRefRow=(refPh)=>`<div class="row"><label style="max-width:180px">วันที่<input type="date" id="fd" value="${todayISO()}" min="${minDate()}" max="${todayISO()}"></label>
+  <label style="max-width:240px">เลขที่เอกสาร<input id="fr" placeholder="${refPh}"></label></div>`;
+async function saveRecord(kind,desc,lines,adjusts){
+  if(lines.some(l=>!l.account)){$('#fe').textContent='เลือกบัญชีให้ครบ';return false;}
+  if(!lines.some(l=>l.debit||l.credit)){$('#fe').textContent='ใส่จำนวนเงิน';return false;}
+  $('#fsave').disabled=true;const {data,error}=await sb.rpc('gl_record',{p_kind:kind,p_date:$('#fd').value,p_desc:desc,p_ref:$('#fr').value,p_lines:lines,p_adjusts:adjusts||null});$('#fsave').disabled=false;
+  if(error){$('#fe').textContent=error.message;return false;}closeDlg();alert('บันทึกแล้ว เลขที่ '+data.entry_no);if(ACCT.sub==='jv'&&$('#jvout'))drawJV();return true;}
+/* รายรับ / รายจ่าย: เลือกบัญชีเงิน + รายการประเภท (หลายรายการได้) */
+function cashForm(kind){const inc=kind==='income';
+  const itemF=inc?a=>a.kind==='income'||a.kind==='liability':a=>a.kind==='expense'||a.kind==='liability'||(a.kind==='asset'&&!isMoney(a));
+  openDlg(`<h2>${inc?'บันทึกรายรับ':'บันทึกรายจ่าย'}</h2>${dateRefRow(inc?'เช่น เลขที่ใบเสร็จ / สลิป':'เช่น ใบสำคัญจ่าย / บิลร้านค้า')}
+   <label style="margin-top:8px">${inc?'รับเงินเข้า':'จ่ายเงินจาก'}<select id="fm">${moneyOpts('11011001')}</select></label>
+   <label style="margin-top:8px">${inc?'รับจาก / รายละเอียด':'จ่ายให้ / รายละเอียด'}<input id="fds" placeholder="${inc?'เช่น ดอกเบี้ยเงินฝาก เดือน ธ.ค.':'เช่น ร้านเครื่องเขียน ... ค่ากระดาษและหมึก'}"></label>
+   <table style="margin-top:8px"><thead><tr><th>${inc?'ประเภทรายรับ':'ประเภทรายจ่าย'}</th><th class="n" style="width:150px">จำนวนเงิน</th><th>หมายเหตุ</th><th></th></tr></thead><tbody id="fl"></tbody>
+   <tfoot><tr><th><button type="button" id="fadd">+ เพิ่มรายการ</button></th><th class="n" id="ftot">0.00</th><th colspan="2"></th></tr></tfoot></table>
+   <div class="row" style="margin-top:12px"><button class="pri" id="fsave">บันทึก${inc?'รายรับ':'รายจ่าย'}</button><button onclick="closeDlg()">ยกเลิก</button></div>
+   <p class="muted">ระบบลงบัญชีคู่ให้เอง (${inc?'เดบิต เงินสด/เงินฝาก · เครดิต ประเภทรายรับ':'เดบิต ประเภทรายจ่าย · เครดิต เงินสด/เงินฝาก'}) บันทึกแล้วแก้ไขไม่ได้ ถ้าผิดให้คนอนุมัติทำรายการปรับปรุง</p><div class="err" id="fe"></div>`);
+  const add=()=>{$('#fl').insertAdjacentHTML('beforeend',`<tr><td><select class="fa" style="width:100%">${accOpts('',itemF)}</select></td><td><input class="fv" type="number" step="0.01" min="0" style="width:100%;text-align:right"></td><td><input class="fn" style="width:100%"></td><td><button type="button" class="fx">ลบ</button></td></tr>`);bind();};
+  const tot=()=>{let t=0;document.querySelectorAll('#fl .fv').forEach(i=>t+=+i.value||0);$('#ftot').textContent=baht(t);return Math.round(t*100)/100;};
+  const bind=()=>{document.querySelectorAll('#fl .fv').forEach(i=>i.oninput=tot);document.querySelectorAll('#fl .fx').forEach(b=>b.onclick=()=>{if(document.querySelectorAll('#fl tr').length>1){b.closest('tr').remove();tot();}});};
+  add();$('#fadd').onclick=add;
+  $('#fsave').onclick=()=>{const rows=[...document.querySelectorAll('#fl tr')].map(tr=>({account:tr.querySelector('.fa').value,amt:Math.round((+tr.querySelector('.fv').value||0)*100)/100,memo:tr.querySelector('.fn').value})).filter(r=>r.amt>0||r.account);
+    if(!rows.length||rows.some(r=>!r.account||r.amt<=0)){$('#fe').textContent='เลือกประเภทและใส่จำนวนเงินให้ครบทุกรายการ';return;}
+    const t=tot(),m=$('#fm').value,desc=$('#fds').value.trim()||rows.map(r=>accName(r.account)).join(', ');
+    const lines=inc?[{account:m,debit:t},...rows.map(r=>({account:r.account,credit:r.amt,memo:r.memo}))]:[...rows.map(r=>({account:r.account,debit:r.amt,memo:r.memo})),{account:m,credit:t}];
+    saveRecord(kind,(inc?'รับ ':'จ่าย ')+desc,lines);};
+}
+function transferForm(){
+  openDlg(`<h2>โอน / ฝาก / ถอนเงิน</h2>${dateRefRow('เช่น สลิปฝาก / ใบถอน')}
+   <div class="row" style="margin-top:8px"><label>จากบัญชี (เงินออก)<select id="ffrom">${moneyOpts('11011001')}</select></label><label>เข้าบัญชี (เงินเข้า)<select id="fto">${moneyOpts('11013001')}</select></label></div>
+   <div class="row" style="margin-top:8px"><label style="max-width:200px">จำนวนเงิน<input id="fv" type="number" step="0.01" min="0" style="text-align:right"></label><label>หมายเหตุ<input id="fds" placeholder="เช่น นำเงินสดเกินวงเงินฝากสหกรณ์"></label></div>
+   <div class="row" style="margin-top:12px"><button class="pri" id="fsave">บันทึก</button><button onclick="closeDlg()">ยกเลิก</button></div><div class="err" id="fe"></div>`);
+  $('#fsave').onclick=()=>{const a=$('#ffrom').value,b=$('#fto').value,v=Math.round((+$('#fv').value||0)*100)/100;
+    if(a===b){$('#fe').textContent='บัญชีต้นทางและปลายทางต้องไม่ใช่บัญชีเดียวกัน';return;}if(v<=0){$('#fe').textContent='ใส่จำนวนเงิน';return;}
+    const A=ACC.find(x=>x.code===a),B=ACC.find(x=>x.code===b),w=A.is_cash?'นำเงินสดฝากเข้าบัญชี '+B.bank_no:B.is_cash?'ถอนเงินจากบัญชี '+A.bank_no+' เป็นเงินสด':'โอนเงินจากบัญชี '+A.bank_no+' ไปบัญชี '+B.bank_no;
+    saveRecord('transfer',w+($('#fds').value.trim()?' · '+$('#fds').value.trim():''),[{account:b,debit:v},{account:a,credit:v}]);};
+}
+/* ปรับปรุงบัญชี: แบบที่ 1 ย้ายยอดจากบัญชีที่ลงผิดไปบัญชีที่ถูก / แบบที่ 2 กำหนดเองหลายบรรทัด */
+function adjustForm(src){
+  const L=src?[...src.gl_lines].sort((a,b)=>a.line_no-b.line_no):[];
+  openDlg(`<h2>ปรับปรุงบัญชี</h2>
+   <div class="row"><label style="flex-direction:row;align-items:center;gap:6px"><input type="radio" name="am" value="move" checked> ลงผิดบัญชี / ผิดประเภท (ย้ายยอด)</label>
+   <label style="flex-direction:row;align-items:center;gap:6px"><input type="radio" name="am" value="free"> ปรับปรุงแบบกำหนดเอง (เช่น จำนวนเงินผิด ลืมบันทึก)</label></div>
+   ${dateRefRow('เช่น บันทึกปรับปรุงที่ ...')}
+   <label style="margin-top:8px;max-width:260px">รายการที่ต้องการแก้ (เลขที่ JV)<input id="fref" value="${esc(src?src.entry_no:'')}" placeholder="เช่น JV2569-000015"></label>
+   <label style="margin-top:8px">เหตุผลการปรับปรุง (จำเป็น)<input id="fds" placeholder="เช่น ค่าเครื่องเขียนบันทึกผิดเป็นค่าพวงหรีด"></label>
+   <div id="amove" style="margin-top:10px">
+    ${L.length?`<p class="muted">บรรทัดในรายการ ${esc(src.entry_no)}: ${L.map(l=>`${l.account_code} ${esc(accName(l.account_code))} ${+l.debit?'เดบิต '+baht(l.debit):'เครดิต '+baht(l.credit)}`).join(' · ')}</p>`:''}
+    <div class="row"><label>บัญชีที่ลงผิด<select id="fw">${accOpts(L.length?L.find(l=>!isMoney(ACC.find(a=>a.code===l.account_code)||{}))?.account_code||'':'')}</select></label>
+     <label>บัญชีที่ถูกต้อง<select id="fc">${accOpts('')}</select></label></div>
+    <div class="row" style="margin-top:8px"><label style="max-width:200px">จำนวนเงินที่ต้องย้าย<input id="fv" type="number" step="0.01" min="0" style="text-align:right"></label>
+     <label style="max-width:300px">ยอดที่ลงผิดอยู่ด้าน<select id="fs"><option value="dr">เดบิต (เช่น ค่าใช้จ่าย เงินฝาก)</option><option value="cr">เครดิต (เช่น รายได้ เงินรับล่วงหน้า)</option></select></label></div>
+    <p class="ok" id="fprev"></p></div>
+   <div id="afree" style="margin-top:10px;display:none"><table><thead><tr><th>บัญชี</th><th class="n" style="width:130px">เดบิต</th><th class="n" style="width:130px">เครดิต</th><th>คำอธิบาย</th><th></th></tr></thead><tbody id="jl"></tbody>
+    <tfoot><tr><th><button type="button" id="jadd">+ เพิ่มบรรทัด</button></th><th class="n" id="jtd"></th><th class="n" id="jtc"></th><th colspan="2" id="jdf"></th></tr></tfoot></table></div>
+   <div class="row" style="margin-top:12px"><button class="pri" id="fsave">บันทึกรายการปรับปรุง</button><button onclick="closeDlg()">ยกเลิก</button></div>
+   <p class="muted">รายการเดิมจะยังอยู่ ระบบบันทึกรายการปรับปรุงเพิ่มและเชื่อมกับรายการเดิมไว้ให้ตรวจสอบย้อนหลังได้</p><div class="err" id="fe"></div>`);
+  if(L.length){const w=L.find(l=>l.account_code===$('#fw').value);if(w){$('#fv').value=+w.debit||+w.credit;$('#fs').value=+w.debit?'dr':'cr';}}
+  const prev=()=>{const w=$('#fw').value,c=$('#fc').value,v=+$('#fv').value||0;if(!w||!c||!v){$('#fprev').textContent='';return;}
+    const [d,k]=$('#fs').value==='dr'?[c,w]:[w,c];$('#fprev').textContent=`ระบบจะบันทึก: เดบิต ${d} ${accName(d)} / เครดิต ${k} ${accName(k)} จำนวน ${baht(v)} บาท`;};
+  ['#fw','#fc','#fs'].forEach(s=>$(s).onchange=prev);$('#fv').oninput=prev;prev();
+  const row=()=>`<tr><td><select class="ja" style="width:100%">${accOpts('')}</select></td><td><input class="jdr" type="number" step="0.01" min="0" style="width:100%;text-align:right"></td>
+    <td><input class="jcr" type="number" step="0.01" min="0" style="width:100%;text-align:right"></td><td><input class="jm" style="width:100%"></td><td><button type="button" class="jx">ลบ</button></td></tr>`;
   const tot=()=>{let d=0,c=0;document.querySelectorAll('#jl tr').forEach(tr=>{d+=+tr.querySelector('.jdr').value||0;c+=+tr.querySelector('.jcr').value||0;});
     $('#jtd').textContent=baht(d);$('#jtc').textContent=baht(c);const df=Math.round((d-c)*100)/100;$('#jdf').innerHTML=df?`<span class="err">ต่างกัน ${baht(Math.abs(df))}</span>`:(d?'<span class="ok">สมดุล</span>':'');};
-  const bind=()=>{document.querySelectorAll('#jl input').forEach(i=>i.oninput=()=>{const tr=i.closest('tr');
-      // แบบสองบรรทัด: ใส่ยอดบรรทัดแรกแล้วเติมบรรทัดคู่ให้
-      const rs=[...document.querySelectorAll('#jl tr')];if(rs.length===2&&rs.indexOf(tr)===0&&$('#jtp').value!==String(JV_TPL.length-1)){const o=rs[1];if(o.querySelector('.jcr').disabled===false&&i.classList.contains('jdr'))o.querySelector('.jcr').value=i.value;if(o.querySelector('.jdr').disabled===false&&i.classList.contains('jcr'))o.querySelector('.jdr').value=i.value;}
-      tot();});
-    document.querySelectorAll('#jl .jx').forEach(b=>b.onclick=()=>{b.closest('tr').remove();tot();});};
-  const load=()=>{const t=JV_TPL[+$('#jtp').value];$('#jl').innerHTML=t[1].map((l,i)=>row(l,a=>{const f=t[2](a)[i];return f===null||f===undefined?true:f;})).join('');bind();tot();};
-  $('#jtp').onchange=load;load();
-  $('#jadd').onclick=()=>{$('#jl').insertAdjacentHTML('beforeend',row({a:''}));bind();};
-  $('#jsave').onclick=async()=>{const lines=[...document.querySelectorAll('#jl tr')].map(tr=>({account:tr.querySelector('.ja').value,debit:+tr.querySelector('.jdr').value||0,credit:+tr.querySelector('.jcr').value||0,memo:tr.querySelector('.jm').value}))
-      .filter(l=>l.debit||l.credit);
-    if(lines.some(l=>!l.account)){$('#je').textContent='เลือกบัญชีให้ครบทุกบรรทัดที่มีจำนวนเงิน';return;}
-    $('#jsave').disabled=true;const {data,error}=await sb.rpc('gl_manual_entry',{p_date:$('#jd').value,p_desc:$('#jds').value,p_ref:$('#jr').value,p_lines:lines});$('#jsave').disabled=false;
-    if(error){$('#je').textContent=error.message;return;}closeDlg();alert('บันทึกแล้ว เลขที่ '+data.entry_no);if(ACCT.sub==='jv')drawJV();};
+  const bind=()=>{document.querySelectorAll('#jl input').forEach(i=>i.oninput=tot);document.querySelectorAll('#jl .jx').forEach(b=>b.onclick=()=>{b.closest('tr').remove();tot();});};
+  $('#jl').innerHTML=row()+row();bind();$('#jadd').onclick=()=>{$('#jl').insertAdjacentHTML('beforeend',row());bind();};
+  document.querySelectorAll('[name=am]').forEach(r=>r.onchange=()=>{const f=$('[name=am]:checked').value==='free';$('#amove').style.display=f?'none':'';$('#afree').style.display=f?'':'none';});
+  $('#fsave').onclick=async()=>{const why=$('#fds').value.trim();if(!why){$('#fe').textContent='ต้องระบุเหตุผลการปรับปรุง';return;}
+    let adj=null,refNo=$('#fref').value.trim();
+    if(refNo){if(src&&refNo===src.entry_no)adj=src.id;else{const {data}=await sb.from('gl_entries').select('id').eq('entry_no',refNo).maybeSingle();if(!data){$('#fe').textContent='ไม่พบรายการเลขที่ '+refNo;return;}adj=data.id;}}
+    let lines;
+    if($('[name=am]:checked').value==='move'){const w=$('#fw').value,c=$('#fc').value,v=Math.round((+$('#fv').value||0)*100)/100;
+      if(!w||!c||w===c){$('#fe').textContent='เลือกบัญชีที่ลงผิดและบัญชีที่ถูกต้อง (คนละบัญชี)';return;}if(v<=0){$('#fe').textContent='ใส่จำนวนเงิน';return;}
+      const [d,k]=$('#fs').value==='dr'?[c,w]:[w,c];lines=[{account:d,debit:v,memo:'ปรับปรุง'},{account:k,credit:v,memo:'ปรับปรุง'}];}
+    else lines=[...document.querySelectorAll('#jl tr')].map(tr=>({account:tr.querySelector('.ja').value,debit:+tr.querySelector('.jdr').value||0,credit:+tr.querySelector('.jcr').value||0,memo:tr.querySelector('.jm').value})).filter(l=>l.debit||l.credit);
+    saveRecord('adjust','ปรับปรุง'+(refNo?' '+refNo:'')+': '+why,lines,adj);};
 }
 const addDay=s=>{const d=new Date(s+'T00:00:00Z');d.setUTCDate(d.getUTCDate()+1);return d.toISOString().slice(0,10)};
 
