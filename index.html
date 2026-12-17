@@ -704,24 +704,25 @@ async function memberDetail(id){
   const canPriv=can(...PRIV_ROLES),edit=can('admin','approver');
   const [{data:m},{data:mm0},{data:lines},{data:ob},{data:bens},{data:chg},pv]=await Promise.all([
     sb.from('v_member_balance').select('*').eq('id',id).single(),
-    sb.from('members').select('gender,coop_member_no,join_date,applied_on,left_date,left_reason,left_resolution,death_date').eq('id',id).single(),
+    sb.from('members').select('gender,coop_member_no,member_type,join_date,applied_on,left_date,left_reason,left_resolution,death_date').eq('id',id).single(),
     sb.from('receipt_lines').select('amount,kind,cycle_id,cycles(ym,totals),receipt_batches(receipt_no,received_on,reverses)').eq('member_id',id),
     sb.from('opening_balances').select('as_of,is_trial,legacy_monthly').eq('member_id',id).order('as_of',{ascending:false}).limit(1),
     sb.from('beneficiaries').select('*').eq('member_id',id).order('priority'),
     sb.from('cycle_charges').select('amount,from_advance,cycles(id,ym,status,collect_method,due_date,totals)').eq('member_id',id),
     canPriv?sb.from('member_private').select('*').eq('member_id',id).maybeSingle():Promise.resolve({data:null})]);
   const p=pv.data||{},mm=mm0||{},lm=(ob&&ob[0]&&ob[0].legacy_monthly)||{};
-  openDlg(`<h2>${esc(nameOf(m))} <span class="tag ${m.status==='active'?'':m.status==='pending'?'w':'b'}">${STATUS_TH[m.status]}</span></h2><p class="muted">กลุ่ม ${esc(m.group_code)} · เลขทะเบียน ${esc(m.reg_no)}${mm.join_date?' · เป็นสมาชิกตั้งแต่ '+thDate(mm.join_date):''}${mm.left_date?' · พ้นสภาพ '+thDate(mm.left_date):''}</p>
+  openDlg(`<h2>${esc(nameOf(m))} <span class="tag ${m.status==='active'?'':m.status==='pending'?'w':'b'}">${STATUS_TH[m.status]}</span></h2><p class="muted">กลุ่ม ${esc(m.group_code)} · เลขทะเบียน ${esc(m.reg_no)}${mm.member_type?' · สมาชิก'+esc(mm.member_type):''}${mm.join_date?' · เป็นสมาชิกตั้งแต่ '+thDate(mm.join_date):''}${mm.left_date?' · พ้นสภาพ '+thDate(mm.left_date):''}</p>
   ${m.needs_review?`<div class="notice">ต้องตรวจ: ${esc(m.needs_review)}</div>`:''}
   ${m.status==='pending'&&edit?`<div class="notice">ใบสมัครรออนุมัติ${mm.applied_on?' (ยื่น '+thDate(mm.applied_on)+')':''} <label style="display:inline-flex;margin:0 8px">วันที่เป็นสมาชิก<input type="date" id="ajd" value="${todayISO()}"></label><button class="pri" id="aok">อนุมัติเป็นสมาชิก</button></div>`:''}
   <div class="kpi"><div><span class="muted">ล่วงหน้ายกมา${m.is_trial?' (ทดลอง)':''}</span><b>${baht(m.opening_advance)}</b></div><div><span class="muted">เติมเงินในระบบ</span><b>${baht(m.topup)}</b></div><div><span class="muted">ล่วงหน้าคงเหลือ</span><b>${baht(m.advance_now)}</b></div><div><span class="muted">ใบแจ้งยอดค้าง</span><b>${baht(m.notice_due)}</b></div><div><span class="muted">ค้างยกมา (Sheet)</span><b>${baht(m.arrears_carried)}</b></div></div>
   <h3>ข้อมูลทะเบียน</h3>
   <div class="row"><label>คำนำ<input id="ep" value="${esc(m.prefix)}" ${edit?'':'disabled'}></label><label>ชื่อ<input id="ef" value="${esc(m.first_name)}" ${edit?'':'disabled'}></label><label>สกุล<input id="el" value="${esc(m.last_name)}" ${edit?'':'disabled'}></label>
    <label style="max-width:110px">เพศ<select id="eg" ${edit?'':'disabled'}><option value=""></option>${['ชาย','หญิง'].map(x=>`<option ${x===mm.gender?'selected':''}>${x}</option>`).join('')}</select></label>
-   <label style="max-width:160px">เลขสมาชิกสหกรณ์<input id="ec" value="${esc(mm.coop_member_no)}" ${edit?'':'disabled'}></label></div>
+   <label style="max-width:160px">เลขสมาชิกสหกรณ์<input id="ec" value="${esc(mm.coop_member_no)}" ${edit?'':'disabled'}></label>
+   <label style="max-width:130px">ประเภทสมาชิก<select id="et" ${edit?'':'disabled'}><option value=""></option>${['สามัญ','วิสามัญ'].map(x=>`<option ${x===mm.member_type?'selected':''}>${x}</option>`).join('')}</select></label></div>
   ${canPriv?`<div class="row" style="margin-top:8px"><label style="max-width:190px">เลขประจำตัวประชาชน<input id="pn" inputmode="numeric" maxlength="13" value="${esc(p.national_id)}"></label>
    <label style="max-width:170px">วันเกิด ${p.birth_date?'('+thAge(p.birth_date)+')':''}<input type="date" id="pb" value="${esc(p.birth_date)}"></label><label style="max-width:170px">โทรศัพท์<input id="pt" value="${esc(p.phone)}"></label></div>
-   <label style="margin-top:8px">ที่อยู่<input id="pa" value="${esc(p.address)}"></label>`:'<p class="muted">ข้อมูลส่วนบุคคล (เลขบัตร วันเกิด ที่อยู่) ดูได้เฉพาะเจ้าหน้าที่ผู้ปฏิบัติงาน</p>'}
+   <div class="row" style="margin-top:8px"><label>ที่อยู่<input id="pa" value="${esc(p.address)}"></label><label style="max-width:260px">คู่สมรส<input id="ps" value="${esc(p.spouse_name)}" placeholder="ชื่อ-สกุล หรือ โสด/หม้าย"></label></div>`:'<p class="muted">ข้อมูลส่วนบุคคล (เลขบัตร วันเกิด ที่อยู่) ดูได้เฉพาะเจ้าหน้าที่ผู้ปฏิบัติงาน</p>'}
   ${edit?`<div class="row" style="margin-top:8px"><label style="max-width:170px">สถานะ<select id="es">${Object.entries(STATUS_TH).filter(([k])=>k!=='deceased'||m.status==='deceased').map(([k,v])=>`<option value="${k}" ${k===m.status?'selected':''}>${v}</option>`).join('')}</select></label>
    <span id="leftw" class="row" style="flex:3;${['resigned','terminated'].includes(m.status)?'':'display:none'}"><label style="max-width:170px">วันที่พ้นสภาพ<input type="date" id="eld" value="${esc(mm.left_date||todayISO())}"></label><label>เหตุ<input id="elr" value="${esc(mm.left_reason)}" placeholder="เช่น ลาออก, ขาดส่งเงิน"></label><label>เลขมติกรรมการ (ข้อ 15)<input id="elm" value="${esc(mm.left_resolution)}"></label></span></div>
    <label style="margin-top:8px">หมายเหตุต้องตรวจ (ลบข้อความเมื่อตรวจแล้ว)<input id="er" value="${esc(m.needs_review)}"></label>`:''}
@@ -745,11 +746,11 @@ async function memberDetail(id){
   if($('#aok'))$('#aok').onclick=async()=>{const {error}=await sb.from('members').update({status:'active',join_date:$('#ajd').value}).eq('id',id);if(error)return msg('#emsg',error.message);memberDetail(id);loadMembers();loadKpi();};
   if($('#esave'))$('#esave').onclick=async()=>{
     if(canPriv){const nid=$('#pn').value.trim();if(nid&&!nidOk(nid))return msg('#emsg','เลขประจำตัวประชาชนไม่ถูกต้อง (13 หลัก ตรวจหลักสุดท้ายไม่ผ่าน)');
-      const {error:e1}=await sb.from('member_private').upsert({member_id:id,national_id:nid||null,birth_date:$('#pb').value||null,address:$('#pa').value.trim()||null,phone:$('#pt').value.trim()||null},{onConflict:'member_id'});
+      const {error:e1}=await sb.from('member_private').upsert({member_id:id,national_id:nid||null,birth_date:$('#pb').value||null,address:$('#pa').value.trim()||null,phone:$('#pt').value.trim()||null,spouse_name:$('#ps').value.trim()||null},{onConflict:'member_id'});
       if(e1)return msg('#emsg',e1.message);}
     if(edit){const st=$('#es').value,left=['resigned','terminated'].includes(st);
       if(st==='terminated'&&!$('#elm').value.trim())return msg('#emsg','การให้พ้นสภาพต้องระบุเลขมติกรรมการ (ข้อ 15)');
-      const {error}=await sb.from('members').update({prefix:$('#ep').value.trim()||null,first_name:$('#ef').value.trim(),last_name:$('#el').value.trim()||null,gender:$('#eg').value||null,coop_member_no:$('#ec').value.trim()||null,
+      const {error}=await sb.from('members').update({prefix:$('#ep').value.trim()||null,first_name:$('#ef').value.trim(),last_name:$('#el').value.trim()||null,gender:$('#eg').value||null,coop_member_no:$('#ec').value.trim()||null,member_type:$('#et').value||null,
         status:st,needs_review:$('#er').value.trim()||null,left_date:left?$('#eld').value||null:null,left_reason:left?$('#elr').value.trim()||null:null,left_resolution:left?$('#elm').value.trim()||null:null}).eq('id',id);
       if(error)return msg('#emsg',error.message);}
     msg('#emsg','บันทึกแล้ว',1);loadMembers();};
