@@ -66,7 +66,7 @@ const sb=supabase.createClient(SUPABASE_URL,SUPABASE_KEY);
 const ROLE_TH={admin:'ผู้ดูแลระบบ',cashier:'คนรับเงิน',approver:'คนอนุมัติ',board:'กรรมการ (ดูอย่างเดียว)'};
 const STATUS_TH={pending:'รออนุมัติ',active:'ปกติ',warning:'ถูกเตือน',deceased:'เสียชีวิต',resigned:'ลาออก',terminated:'จำหน่ายออก'};
 const CH_TH={cash:'เงินสด',transfer:'โอน',coop_deduct:'หักบัญชีสหกรณ์'};
-const KIND_TH={topup:'เงินล่วงหน้า',bill:'ชำระตามใบแจ้งยอด',annual_fee:'ค่าบำรุงรายปี',entry_fee:'ค่าสมัคร'};
+const KIND_TH={topup:'เงินล่วงหน้า',bill:'ชำระตามใบแจ้งยอด',annual_fee:'ค่าบำรุงรายปี',entry_fee:'ค่าสมัคร',donation:'เงินบริจาค'};
 const TABS=[
  {k:'members',l:'ทะเบียนสมาชิก',roles:['admin','cashier','approver','board']},
  {k:'receive',l:'รับเงิน',roles:['admin','cashier']},
@@ -224,7 +224,7 @@ async function pageReceive(){
   <label>ผู้นำส่งเงิน<input id="rp" placeholder="เช่น ผู้ประสานงานกลุ่ม"></label>
   <label style="max-width:180px">ช่องทาง<select id="rc">${Object.entries(CH_TH).map(([k,v])=>`<option value="${k}">${v}</option>`).join('')}</select></label>
   <label style="max-width:200px">เลขอ้างอิง (โอน/หักบัญชี)<input id="rr"></label></div>
-  <div class="row" style="margin-top:10px"><label style="max-width:200px">ประเภทเงิน<select id="rk">${['topup','bill','annual_fee','entry_fee'].map(k=>`<option value="${k}">${KIND_TH[k]}</option>`).join('')}</select></label>
+  <div class="row" style="margin-top:10px"><label style="max-width:200px">ประเภทเงิน<select id="rk">${['topup','bill','annual_fee','entry_fee','donation'].map(k=>`<option value="${k}">${KIND_TH[k]}</option>`).join('')}</select></label>
   ${one?'':`<label style="max-width:180px">ใส่ยอดเท่ากันทุกคน<input id="ra" type="number" min="0" step="0.01"></label><button id="rfill">ใส่ให้ทุกคน</button><button id="rclr">ล้างยอด</button>`}</div>
   <p class="muted" style="margin:6px 0 0">"ชำระตามใบแจ้งยอด" จะตัดยอดค้างงวดเก่าสุดก่อน ส่วนที่เกินเป็นเงินล่วงหน้าให้อัตโนมัติ ใบเสร็จจะระบุงวดและเลขศพที่ชำระ ส่วน "เงินล่วงหน้า" เป็นเงินฝากไว้ ยังไม่ผูกกับศพใด ระบบจะตัดเมื่อปิดงวดและบันทึกว่าตัดศพใดไว้ในประวัติของสมาชิก</p>
   <div id="rlist" style="margin-top:12px"><p class="muted">${one?'ค้นหาแล้วกด "เลือก" ที่สมาชิกที่มาชำระ':'เลือกกลุ่มเพื่อแสดงรายชื่อ'}</p></div></div><div class="card" id="qcard"></div>${OFFLINE?'':importCard()}`;
@@ -331,8 +331,16 @@ async function showReceipt(id){
   <tr><td colspan="4"><b>รวม ${lines.length} ราย (${bahtText(r.total)})</b></td><td class="n"><b>${baht(r.total)}</b></td></tr></table>
   <p style="margin-top:28px">ลงชื่อ ........................................ ผู้รับเงิน (${esc(r.created_by_name||'')})</p>`;
   $('#receiptPrint').innerHTML=html;
-  openDlg(`${r.cancelled?'<div class="notice">ใบเสร็จนี้ถูกยกเลิกแล้ว</div>':''}${html}<div class="row" style="margin-top:12px"><button class="pri" onclick="window.print()">พิมพ์</button>
+  const cm=!r.reverses&&!r.cancelled&&['cash','transfer'].includes(r.channel)&&lines.some(l=>['topup','bill'].includes(l.kind));
+  const {data:dx}=cm?await sb.from('v_disbursements').select('id,doc_no,amount,cancelled,reverses').eq('receipt_id',id).eq('kind','chair_commission'):{data:[]};
+  const live=(dx||[]).find(x=>!x.reverses&&!x.cancelled),cmBase=lines.filter(l=>['topup','bill'].includes(l.kind)).reduce((s,l)=>s+Number(l.amount),0);
+  const cmBtn=!cm?'':live?`<button id="rcmp">พิมพ์ใบเบิกค่าตอบแทน ${esc(live.doc_no)}</button>`:can('admin','cashier')?`<button id="rcm">เบิกค่าตอบแทนประธานกลุ่ม</button>`:'';
+  openDlg(`${r.cancelled?'<div class="notice">ใบเสร็จนี้ถูกยกเลิกแล้ว</div>':''}${html}<div class="row" style="margin-top:12px"><button class="pri" id="rpr">พิมพ์</button>${cmBtn}
   ${can('admin','approver')&&!r.reverses&&!r.cancelled?'<button class="bad" id="rcx">ยกเลิกใบเสร็จ</button>':''}<button onclick="closeDlg()">ปิด</button></div><div id="rxm"></div>`);
+  $('#rpr').onclick=()=>printHtml(html);
+  if($('#rcmp'))$('#rcmp').onclick=()=>printDisb(live.id);
+  if($('#rcm'))$('#rcm').onclick=async()=>{const pct=await ruleNow('chair_commission_pct',r.received_on);
+    disburseDialog('chair_commission',id,{payee:r.payer_name,info:`ใบเสร็จ ${esc(r.receipt_no)} กลุ่ม ${esc(r.group_code||'-')} · ยอดเงินล่วงหน้า + ค้างชำระ ${baht(cmBase)} บาท × ${pct}% = <b>${baht(Math.round(cmBase*Number(pct))/100)} บาท</b>`});};
   if($('#rcx'))$('#rcx').onclick=async()=>{const why=prompt('เหตุผลการยกเลิก');if(!why)return;
     const {data,error}=await sb.rpc('cancel_receipt',{p_id:id,p_note:why});
     $('#rxm').innerHTML=error?`<p class="err">${esc(error.message)}</p>`:`<p class="ok">ออกใบยกเลิก ${esc(data.receipt_no)} แล้ว</p>`;if(!error&&TAB==='receipts')loadReceipts();};
@@ -457,12 +465,18 @@ async function loadDeaths(){
     sb.from('opening_balances').select('as_of').order('as_of',{ascending:false}).limit(1)]);
   if(error){$('#dlist').innerHTML=`<p class="err">${esc(error.message)}</p>`;return}
   const cut=ob&&ob[0]?ob[0].as_of:null;
-  $('#dlist').innerHTML=`<p class="muted">ศพที่เสียชีวิตก่อนหรือตรงกับวันยอดยกมา (${thDate(cut)}) ถือว่าดำเนินการในระบบเดิมแล้ว จะไม่เข้างวดในระบบนี้</p>`+tbl('deathtab',[['เลขศพ'],['วันที่เสียชีวิต'],['ยื่นคำขอ'],['กลุ่ม'],['เลขทะเบียน'],['ชื่อ-สกุล'],['ผู้รับเงิน'],['สถานะ'],[''],['']],
+  const {data:DF}=data.length?await sb.from('v_disbursements').select('id,death_id,doc_no,reverses,cancelled').eq('kind','death_report_fee').in('death_id',data.map(d=>d.id)):{data:[]};
+  const fee=new Map((DF||[]).filter(x=>!x.reverses&&!x.cancelled).map(x=>[x.death_id,x])),canF=can('admin','cashier');
+  $('#dlist').innerHTML=`<p class="muted">ศพที่เสียชีวิตก่อนหรือตรงกับวันยอดยกมา (${thDate(cut)}) ถือว่าดำเนินการในระบบเดิมแล้ว จะไม่เข้างวดในระบบนี้</p>`+tbl('deathtab',[['เลขศพ'],['วันที่เสียชีวิต'],['ยื่นคำขอ'],['กลุ่ม'],['เลขทะเบียน'],['ชื่อ-สกุล'],['ผู้รับเงิน'],['สถานะ'],['ค่าแจ้งตาย'],[''],['']],
     data.map(d=>{const c=(d.cycle_deaths||[]).map(x=>x.cycles).find(x=>x&&x.status!=='void');
       const st=c?`เข้างวด ${ymTh(c.ym)} ${CYC_TH[c.status]}${d.eligible===false?' <span class="tag b" title="'+esc(d.ineligible_reason)+'">ไม่มีสิทธิ์</span>':''}`:cut&&d.death_date<=cut?'<span class="tag g">ระบบเดิม</span>':'<span class="tag w">รอปิดงวด</span>';
       return [`${d.case_no}/${Number(d.case_year)+543}`,thDate(d.death_date),thDate(d.reported_at),esc(d.members.group_code),esc(d.members.reg_no),esc(nameOf(d.members)),esc([d.beneficiary_name,d.beneficiary_relation&&'('+d.beneficiary_relation+')'].filter(Boolean).join(' ')),st,
+        fee.get(d.id)?`<button data-dfp="${fee.get(d.id).id}">${esc(fee.get(d.id).doc_no)}</button>`:canF&&!(cut&&d.death_date<=cut)?`<button data-df="${d.id}">เบิก</button>`:'',
         `<button data-claim="${d.id}">ใบคำขอ</button>`,!c&&can('admin','approver')?`<button class="bad" data-del="${d.id}">ลบ</button>`:''];}));
   $('#dlist').querySelectorAll('button[data-claim]').forEach(b=>b.onclick=()=>printClaim(b.dataset.claim));
+  $('#dlist').querySelectorAll('button[data-dfp]').forEach(b=>b.onclick=()=>printDisb(b.dataset.dfp));
+  $('#dlist').querySelectorAll('button[data-df]').forEach(b=>b.onclick=async()=>{const d=data.find(x=>x.id===b.dataset.df),f=await ruleNow('death_report_fee',d.death_date);
+    disburseDialog('death_report_fee',d.id,{payee:'',info:`ศพที่ ${d.case_no}/${Number(d.case_year)+543} ${esc(nameOf(d.members))} กลุ่ม ${esc(d.members.group_code)} · จ่ายให้ประธานกลุ่ม ${esc(d.members.group_code)} จำนวน <b>${baht(f)} บาท</b>`,after:loadDeaths});});
   $('#dlist').querySelectorAll('button[data-del]').forEach(b=>b.onclick=async()=>{if(!confirm('ลบรายการศพนี้ (บันทึกผิด)?'))return;
     const {error}=await sb.from('deaths').delete().eq('id',b.dataset.del);if(error)alert(error.message);loadDeaths();});
 }
@@ -613,16 +627,16 @@ async function dailyCover(d){
     sb.from('daily_recon').select('book_amount,note').eq('recon_date',d).maybeSingle(),ruleNow('cash_limit',d)]);
   if(error){alert(error.message);return}
   const set=Object.fromEntries((S||[]).map(x=>[x.key,x.value])),acn=Object.fromEntries((A||[]).map(x=>[x.code,x.name]));
-  const ac=k=>set['acc_'+k]||{cash:'11011001',transfer:'11013001',coop_deduct:'11013001',advance:'21993001',annual_fee:'48120000',entry_fee:'48110000'}[k];
+  const ac=k=>set['acc_'+k]||{cash:'11011001',transfer:'11013001',coop_deduct:'11013001',advance:'21993001',annual_fee:'48120000',entry_fee:'48110000',donation:'48990000'}[k];
   const ids=(B||[]).map(b=>b.id),orig=(B||[]).filter(b=>!b.reverses),rev=(B||[]).filter(b=>b.reverses);
   const [{data:L,error:e2},{data:RO},{data:RL}]=await Promise.all([
     ids.length?sb.from('receipt_lines').select('batch_id,kind,amount').in('batch_id',ids):{data:[]},
     rev.length?sb.from('receipt_batches').select('id,receipt_no,received_on').in('id',rev.map(b=>b.reverses)):{data:[]},
     orig.some(b=>b.cancelled)?sb.from('receipt_batches').select('reverses,receipt_no,received_on').in('reverses',orig.filter(b=>b.cancelled).map(b=>b.id)):{data:[]}]);
   if(e2){alert(e2.message);return}
-  const ch=Object.fromEntries((B||[]).map(b=>[b.id,b.channel])),K={topup:0,bill:0,annual_fee:0,entry_fee:0},C={cash:0,transfer:0,coop_deduct:0};
+  const ch=Object.fromEntries((B||[]).map(b=>[b.id,b.channel])),K={topup:0,bill:0,annual_fee:0,entry_fee:0,donation:0},C={cash:0,transfer:0,coop_deduct:0};
   (L||[]).forEach(l=>{const a=Number(l.amount);K[l.kind]=(K[l.kind]||0)+a;C[ch[l.batch_id]]+=a;});
-  const r2=x=>Math.round(x*100)/100,cr=r2(K.topup+K.bill+K.annual_fee+K.entry_fee),dr=r2(C.cash+C.transfer+C.coop_deduct);
+  const r2=x=>Math.round(x*100)/100,cr=r2(K.topup+K.bill+K.annual_fee+K.entry_fee+K.donation),dr=r2(C.cash+C.transfer+C.coop_deduct);
   const nos=(B||[]).map(b=>b.receipt_no).filter(Boolean).sort(),live=orig.filter(b=>!b.cancelled);
   const roN=Object.fromEntries((RO||[]).map(x=>[x.id,x])),rlN=Object.fromEntries((RL||[]).map(x=>[x.reverses,x]));
   const cancelledToday=orig.filter(b=>b.cancelled).map(b=>{const x=rlN[b.id];return `${esc(b.receipt_no)}${x?` (ยกเลิกโดยใบ ${esc(x.receipt_no)}${x.received_on!==d?' วันที่ '+thDate(x.received_on):''})`:''}`});
@@ -643,7 +657,8 @@ async function dailyCover(d){
     row(ac('advance'),`${nm('advance')||'เงินสงเคราะห์ศพ (รับล่วงหน้า)'}`,fsN(K.topup+K.bill),'gsub')+
     row('',`&nbsp;&nbsp;&nbsp;- เติมเงินล่วงหน้า`,fsN(K.topup))+row('',`&nbsp;&nbsp;&nbsp;- ชำระตามใบแจ้งยอด`,fsN(K.bill))+
     row(ac('annual_fee'),`รายได้ค่าบำรุงรายปี${nm('annual_fee')?' ('+nm('annual_fee')+')':''}`,fsN(K.annual_fee))+
-    row(ac('entry_fee'),`รายได้ค่าสมัครสมาชิกใหม่${nm('entry_fee')?' ('+nm('entry_fee')+')':''}`,fsN(K.entry_fee)),
+    row(ac('entry_fee'),`รายได้ค่าสมัครสมาชิกใหม่${nm('entry_fee')?' ('+nm('entry_fee')+')':''}`,fsN(K.entry_fee))+
+    (K.donation?row(ac('donation'),`รายได้เงินรับบริจาค${nm('donation')?' ('+nm('donation')+')':''}`,fsN(K.donation)):''),
     ['รวมรับสุทธิ',cr])}
   <p style="margin:1mm 0 3mm">จำนวนเงินตัวอักษร <b>(${cr<0?'ลบ':''}${bahtText(cr)})</b></p>
   <p style="margin:2mm 0 1mm"><b>2. สรุปยอดรับแยกตามช่องทางรับเงิน (ด้านเดบิต)</b></p>
@@ -1062,16 +1077,18 @@ async function loadPayout(){
     const CL=new Map((CLs||[]).map(x=>[x.death_id,x])),pay=(id,i)=>(P||[]).find(x=>x.death_id===id&&x.installment===i);
     const canW=can('admin','approver','cashier'),canA=can('admin','approver');
     const cell=(r,inst,gross,due)=>{const p=pay(r.death_id,inst),cl=CL.get(r.death_id),net=r2(gross-r2(gross*r.pct/100));
-      if(p){if(p.paid_date)return `<span class="tag">จ่ายแล้ว ${thDate(p.paid_date)}</span><br><b>${baht(p.net)}</b> · ${PAYM_TH[p.pay_method]||''} <button data-pv="${p.id}">ใบสำคัญจ่าย</button>`;
-        if(!p.approved_by)return `<span class="tag w">รออนุมัติ</span> <b>${baht(p.net)}</b><br>${canA&&p.created_by!==ME.user_id?`<button class="pri" data-pa="${p.id}">อนุมัติ</button>`:''}${canA||p.created_by===ME.user_id?`<button class="bad" data-px="${p.id}">ยกเลิกตั้งเบิก</button>`:''}`;
-        return `<span class="tag">อนุมัติแล้ว รอจ่าย</span> <b>${baht(p.net)}</b><br>${canW?`<button class="pri" data-pp="${p.id}">บันทึกจ่าย</button>`:''}${canA?`<button class="bad" data-px="${p.id}">ยกเลิกตั้งเบิก</button>`:''}`;}
+      const ex=p&&(+p.advance_refund||+p.donation)?`<br><small class="muted">สุทธิ ${baht(p.net)}${+p.advance_refund?' + คืนล่วงหน้า '+baht(p.advance_refund):''}${+p.donation?' − บริจาค '+baht(p.donation):''}</small>`:'';
+      const dn=p&&inst===1&&!p.approved_by&&!p.paid_date&&canW?` <button data-pdn="${p.id}">คืนล่วงหน้า/บริจาค</button>`:'';
+      if(p){if(p.paid_date)return `<span class="tag">จ่ายแล้ว ${thDate(p.paid_date)}</span><br><b>${baht(p.pay_total)}</b>${ex} · ${PAYM_TH[p.pay_method]||''} <button data-pv="${p.id}">ใบสำคัญจ่าย</button>`;
+        if(!p.approved_by)return `<span class="tag w">รออนุมัติ</span> <b>${baht(p.pay_total)}</b>${ex}${dn}<br>${canA&&p.created_by!==ME.user_id?`<button class="pri" data-pa="${p.id}">อนุมัติ</button>`:''}${canA||p.created_by===ME.user_id?`<button class="bad" data-px="${p.id}">ยกเลิกตั้งเบิก</button>`:''}`;
+        return `<span class="tag">อนุมัติแล้ว รอจ่าย</span> <b>${baht(p.pay_total)}</b>${ex}<br>${canW?`<button class="pri" data-pp="${p.id}">บันทึกจ่าย</button>`:''}${canA?`<button class="bad" data-px="${p.id}">ยกเลิกตั้งเบิก</button>`:''}`;}
       const why=!cl?'ยังไม่ยื่นคำขอ':cl.status==='rejected'?'คำขอไม่อนุมัติ':cl.status!=='checked'?'รอตรวจคำขอ':inst===2&&!pay(r.death_id,1)?'รอตั้งเบิกงวด 1':!(net>0)?'ยังไม่มียอด':'';
       if(why)return `${baht(Math.max(net,0))}<br><span class="muted">${why}</span>`;
       return `${baht(net)}<br>${canW?`<button data-pr='${esc(JSON.stringify({d:r.death_id,i:inst,g:r2(gross),due}))}'>ตั้งเบิก</button>`:''}`;};
     let pend=0,mine=0;(P||[]).forEach(p=>{if(!p.approved_by){pend++;if(p.created_by===ME.user_id)mine++;}});
     const T={g1:0,n1:0,n2:0};
     const body=rows.map(r=>{const p1=pay(r.death_id,1),p2=pay(r.death_id,2),base1=p1?Number(p1.gross):r.g1,g2=Math.max(0,r2(Math.min(r.now,Number(r.due))-base1)),cl=CL.get(r.death_id);
-      T.g1+=r.g1;if(p1)T.n1+=Number(p1.net);if(p2)T.n2+=Number(p2.net);
+      T.g1+=r.g1;if(p1)T.n1+=Number(p1.pay_total);if(p2)T.n2+=Number(p2.pay_total);
       const extra=p2&&r.now>base1+Number(p2.gross)+0.004?`<br><span class="tag w">เก็บได้หลังตั้งเบิกงวด 2 อีก ${baht(r.now-base1-Number(p2.gross))} บาท เข้าเป็นเงินบริจาค</span>`:'';
       return [`${r.case_no}/${Number(r.case_year)+543}`,esc(r.name)+`<br><span class="muted">กลุ่ม ${esc(r.group_code)} · ${esc(r.reg_no)}</span>`,
         cl?esc(cl.claimant_name)+(cl.relation?` <span class="muted">(${esc(cl.relation)})</span>`:''):'<span class="muted">-</span>',
@@ -1083,7 +1100,11 @@ async function loadPayout(){
      tbl('paytab',[['เลขศพ'],['ผู้ถึงแก่กรรม'],['ผู้รับเงิน'],['เรียกเก็บ',1],['งวด 1'],['งวด 2']],body,['','รวม '+rows.length+' ศพ','',baht(rows.reduce((s,r)=>s+Number(r.due),0)),'จ่ายแล้ว/ตั้งเบิก '+baht(T.n1),'จ่ายแล้ว/ตั้งเบิก '+baht(T.n2)]);
     const at=(k,f)=>out.querySelectorAll(`button[data-${k}]`).forEach(x=>x.onclick=()=>f(x.dataset[k]));
     at('pr',async s=>{const o=JSON.parse(s);if(!confirm(`ตั้งเบิกงวด ${o.i} ยอดเก็บได้ ${baht(o.g)} บาท (ก่อนหักค่าจัดการ)?`))return;
-      const {error}=await sb.rpc('payout_request',{p_death:o.d,p_inst:o.i,p_gross:o.g,p_due:o.due||null});if(error)alert(error.message);loadPayout();loadClaims();});
+      const {data:nid,error}=await sb.rpc('payout_request',{p_death:o.d,p_inst:o.i,p_gross:o.g,p_due:o.due||null});if(error)alert(error.message);
+      else if(o.i===1){const {error:e2}=await sb.rpc('payout_set_extras',{p_payout:nid,p_donation:0});if(e2)alert(e2.message);}
+      loadPayout();loadClaims();});
+    at('pdn',async id=>{const p=(P||[]).find(x=>x.id===id),v=prompt(`เงินบริจาคที่ทายาทขอหักจากเงินที่จะได้รับ (บาท)\nยอดสุทธิ ${baht(p.net)} + คืนเงินล่วงหน้า ${baht(p.advance_refund)}`,p.donation||0);if(v===null)return;
+      const {error}=await sb.rpc('payout_set_extras',{p_payout:id,p_donation:Number(v)||0});if(error)alert(error.message);loadPayout();});
     at('pa',id=>approvePayouts([id]));
     at('px',async id=>{if(!confirm('ยกเลิกการตั้งเบิกรายการนี้?'))return;const {error}=await sb.rpc('payout_cancel',{p_id:id});if(error)alert(error.message);loadPayout();loadClaims();});
     at('pp',id=>payDialog((P||[]).find(x=>x.id===id)));
@@ -1097,7 +1118,7 @@ async function approvePayouts(ids){
   const {data,error}=await sb.rpc('payout_approve',{p_ids:ids});if(error)alert(error.message);else alert(`อนุมัติแล้ว ${data} รายการ`);loadPayout();
 }
 function payDialog(p){
-  openDlg(`<h2>บันทึกจ่ายเงินสงเคราะห์ งวด ${p.installment}</h2><p class="muted" style="margin-top:0">จ่ายสุทธิ <b>${baht(p.net)} บาท</b> (${bahtText(p.net)})</p>
+  openDlg(`<h2>บันทึกจ่ายเงินสงเคราะห์ งวด ${p.installment}</h2><p class="muted" style="margin-top:0">จ่ายทั้งสิ้น <b>${baht(p.pay_total)} บาท</b> (${bahtText(p.pay_total)})${(+p.advance_refund||+p.donation)?`<br>เงินสงเคราะห์สุทธิ ${baht(p.net)}${+p.advance_refund?' + คืนเงินล่วงหน้า '+baht(p.advance_refund):''}${+p.donation?' − หักบริจาค '+baht(p.donation):''}`:''}</p>
   <form id="pf"><div class="row"><label>ผู้รับเงิน<input id="pn" required value="${esc(p.beneficiary_name||'')}"></label><label style="max-width:170px">ความสัมพันธ์<input id="pr" value="${esc(p.relation||'')}"></label>
    <label style="max-width:180px">วันที่จ่าย<input type="date" id="pd" required value="${todayISO()}" max="${todayISO()}"></label></div>
   <div class="row" style="margin-top:6px"><label style="max-width:170px">จ่ายโดย<select id="pm">${Object.entries(PAYM_TH).map(([k,l])=>`<option value="${k}" ${p.pay_method===k?'selected':''}>${l}</option>`).join('')}</select></label>
@@ -1108,7 +1129,7 @@ function payDialog(p){
   $('#pf').onsubmit=async e=>{e.preventDefault();const v=id=>$('#'+id).value.trim()||null;
     const {error}=await sb.rpc('payout_pay',{p_id:p.id,p_date:$('#pd').value,p_method:$('#pm').value,p_bank:v('pb'),p_ref:v('pref'),p_name:v('pn'),p_relation:v('pr'),p_note:v('pnt')});
     if(error){$('#px').textContent=error.message;return}
-    openDlg(`<h2>บันทึกจ่ายแล้ว</h2><p>จ่ายสุทธิ ${baht(p.net)} บาท แก่ ${esc($('#pn')?$('#pn').value:p.beneficiary_name)}</p><div class="row"><button class="pri" id="pvp">พิมพ์ใบสำคัญจ่าย</button><button type="button" onclick="closeDlg()">ปิด</button></div>`);
+    openDlg(`<h2>บันทึกจ่ายแล้ว</h2><p>จ่ายทั้งสิ้น ${baht(p.pay_total)} บาท แก่ ${esc($('#pn')?$('#pn').value:p.beneficiary_name)}</p><div class="row"><button class="pri" id="pvp">พิมพ์ใบสำคัญจ่าย</button><button type="button" onclick="closeDlg()">ปิด</button></div>`);
     $('#pvp').onclick=()=>printPayout(p.id);loadPayout();};
 }
 
@@ -1231,7 +1252,10 @@ async function printPayout(id){
    <table style="width:100%;border-collapse:collapse;margin-top:4px" border="1" cellpadding="3"><tr><th>รายการ</th><th style="width:150px">จำนวนเงิน (บาท)</th></tr>
     <tr><td>เงินสงเคราะห์ที่เรียกเก็บได้ งวดที่ ${p.installment}</td><td style="text-align:right">${baht(p.gross)}</td></tr>
     <tr><td>หัก ค่าใช้จ่ายในการดำเนินงานของสมาคม${pct!==''?' ร้อยละ '+pct:''} (ข้อบังคับ ข้อ 21)</td><td style="text-align:right">${baht(p.admin_fee)}</td></tr>
-    <tr><td><b>จ่ายสุทธิ</b> (${bahtText(p.net)})</td><td style="text-align:right"><b>${baht(p.net)}</b></td></tr></table>
+    ${(+p.advance_refund||+p.donation)?`<tr><td>คงเหลือเงินสงเคราะห์สุทธิ</td><td style="text-align:right">${baht(p.net)}</td></tr>
+    <tr><td><u>บวก</u> คืนเงินสงเคราะห์ล่วงหน้าคงเหลือของผู้ถึงแก่กรรม</td><td style="text-align:right">${baht(p.advance_refund)}</td></tr>
+    <tr><td><u>หัก</u> บริจาคให้สมาคมฯ</td><td style="text-align:right">${baht(p.donation)}</td></tr>`:''}
+    <tr><td><b>${(+p.advance_refund||+p.donation)?'คงเหลือเงินที่จะได้รับทั้งสิ้น':'จ่ายสุทธิ'}</b> (${bahtText(p.pay_total)})</td><td style="text-align:right"><b>${baht(p.pay_total)}</b></td></tr></table>
    <div style="margin-top:4px">จ่ายโดย ${box(mt==='cash')} เงินสด ${box(mt==='transfer')} โอนเข้าบัญชี ธนาคาร/สหกรณ์ ${fld(mt==='transfer'?p.pay_bank:'',110)} เลขอ้างอิง ${fld(mt==='transfer'?ref:'',110)}
    ${box(mt==='cheque')} เช็ค ${fld(mt==='cheque'?p.pay_bank:'',90)} เลขที่ ${fld(mt==='cheque'?ref:'',90)}</div>
    <div style="display:flex;gap:8px">${sigBox('ผู้รับเงิน',p.beneficiary_name,14)}${sigBox('ผู้จ่ายเงิน',names.get(p.paid_by),14)}${sigBox('ผู้ตรวจสอบ',names.get(cl.checked_by),14)}</div>
@@ -1321,15 +1345,65 @@ async function pageAccounting(){
   if(!ACCT.to){const t=todayISO();ACCT.to=t;ACCT.from=t.slice(0,4)+'-01-01';}
   $('#main').innerHTML='<div class="card"><p class="muted">กำลังโหลด...</p></div>';
   try{await loadAcc();}catch(e){$('#main').innerHTML=`<div class="card"><p class="err">${esc(e.message)}</p></div>`;return;}
-  const subs=[['fs','งบการเงิน'],['vch','ใบสำคัญรับ/จ่าย'],['jv','สมุดรายวัน'],['gl','บัญชีแยกประเภท'],['coa','ผังบัญชีและตั้งค่า']];
+  const subs=[['fs','งบการเงิน'],['vch','ใบสำคัญรับ/จ่าย'],['disb','ใบเบิกเงิน'],['jv','สมุดรายวัน'],['gl','บัญชีแยกประเภท'],['coa','ผังบัญชีและตั้งค่า']];
   $('#main').innerHTML=`<div class="card"><div class="row" style="justify-content:space-between;align-items:center"><h2 style="margin:0">บัญชีและงบการเงิน</h2>
    <div class="row">${subs.map(([k,l])=>`<button data-as="${k}" class="${ACCT.sub===k?'pri':''}">${l}</button>`).join('')}</div></div>
    <p class="muted" style="margin:8px 0 0">ลงบัญชีอัตโนมัติจากใบเสร็จและการจ่ายทายาทตั้งแต่ ${GLS.cutover_date?thDate(GLS.cutover_date.value):'-'} · ปิดงวดบัญชีถึง ${GLS.lock_date?thDate(GLS.lock_date.value):'-'} (บันทึกย้อนหลังก่อนวันนี้ไม่ได้)</p></div><div id="accout"></div>`;
   document.querySelectorAll('[data-as]').forEach(b=>b.onclick=()=>{ACCT.sub=b.dataset.as;pageAccounting()});
-  ({fs:accFS,vch:accVch,jv:accJV,gl:accGL,coa:accCOA})[ACCT.sub]();
+  ({fs:accFS,vch:accVch,disb:accDisb,jv:accJV,gl:accGL,coa:accCOA})[ACCT.sub]();
 }
 const dateRange=()=>`<label style="max-width:170px">ตั้งแต่วันที่<input type="date" id="af" value="${ACCT.from}"></label><label style="max-width:170px">ถึงวันที่<input type="date" id="at" value="${ACCT.to}"></label>`;
 const readRange=()=>{ACCT.from=$('#af').value;ACCT.to=$('#at').value;if(!ACCT.from||!ACCT.to||ACCT.from>ACCT.to)throw new Error('ช่วงวันที่ไม่ถูกต้อง');};
+
+/* ---------- ใบเบิกเงิน (ค่าตอบแทนประธานกลุ่ม 4% / ค่าแจ้งตาย) ---------- */
+const DISB_TH={chair_commission:'ค่าตอบแทนประธานกลุ่ม (นำส่งเงิน)',death_report_fee:'ค่าตอบแทนประธานกลุ่ม (แจ้งตาย)'};
+function disburseDialog(kind,ref,o){
+  openDlg(`<h2>เบิก${DISB_TH[kind]}</h2><p class="muted" style="margin-top:0">${o.info}</p>
+   <form id="dbf"><div class="row"><label>ชื่อประธานกลุ่มผู้รับเงิน<input id="dbn" required value="${esc(o.payee||'')}"></label>
+   <label style="max-width:170px">จ่ายโดย<select id="dbm"><option value="cash">เงินสด</option><option value="transfer">โอนเข้าบัญชี</option></select></label></div>
+   <p class="notice" style="margin-top:10px">บันทึกแล้วระบบลงบัญชีค่าใช้จ่ายและออกใบเบิกเงินทันที ถ้าผิดต้องให้ผู้ดูแลหรือผู้อนุมัติยกเลิก</p>
+   <div class="row"><button class="pri">บันทึกและพิมพ์ใบเบิกเงิน</button><button type="button" onclick="closeDlg()">ยกเลิก</button></div><div class="err" id="dbx"></div></form>`);
+  $('#dbf').onsubmit=async e=>{e.preventDefault();
+    const fn=kind==='chair_commission'?'disburse_commission':'disburse_death_fee',args=kind==='chair_commission'?{p_receipt:ref}:{p_death:ref};
+    const {data,error}=await sb.rpc(fn,{...args,p_payee:$('#dbn').value.trim(),p_method:$('#dbm').value});
+    if(error){$('#dbx').textContent=error.message;return}
+    closeDlg();printDisb(data.id);if(o.after)o.after();};
+}
+async function printDisb(id){
+  const {data:x,error}=await sb.from('v_disbursements').select('*').eq('id',id).single();if(error){alert(error.message);return}
+  const amt=Math.abs(Number(x.amount)),d=new Date(x.doc_date+'T00:00:00'),mo=d.toLocaleDateString('th-TH',{month:'long'});
+  const rows=[x.description+(x.kind==='chair_commission'&&x.base_amount?`<br><small>ยอดนำส่ง ${baht(x.base_amount)} × ${Number(x.rate)}%</small>`:'')];
+  const copy=lbl=>`<div class="fs disb" style="position:relative"><div style="position:absolute;right:0;top:0;border:.7pt solid #000;padding:0 2mm;font-size:12pt">${lbl}</div>
+   <div class="head" style="margin-bottom:1mm"><div class="org">${esc(FS_ORG)}</div><div class="title" style="font-size:20pt">${x.reverses?'ยกเลิกใบเบิกเงิน':'ใบเบิกเงิน'}</div></div>
+   <table><tr><td></td><td style="text-align:right">ใบสำคัญที่ <b>${esc(x.doc_no)}</b></td></tr><tr><td></td><td style="text-align:right">วันที่ ${d.getDate()} เดือน ${mo} พ.ศ. ${d.getFullYear()+543}</td></tr></table>
+   <p style="margin:1mm 0">ข้าพเจ้า <b>${esc(x.payee_name)}</b> เป็นประธานกลุ่ม/เลขานุการกลุ่ม สังกัดกลุ่มที่ <b>${esc(x.group_code||'-')}</b> ได้รับเงินจาก${esc(FS_ORG)} ดังมีรายการต่อไปนี้</p>
+   <table class="grid"><colgroup><col><col style="width:40mm"></colgroup><thead><tr><th>รายการ</th><th>จำนวนเงิน</th></tr></thead>
+    ${rows.map(r=>`<tr><td>${r}</td><td class="num">${fsN(amt,false)}</td></tr>`).join('')}
+    ${x.reverses?`<tr><td>${esc(x.note||'')}</td><td></td></tr>`:''}
+    <tr class="gtot"><td>(${bahtText(amt)}) &nbsp; รวมทั้งสิ้น</td><td class="num">${fsN(amt,false)}</td></tr></table>
+   <p style="margin:1mm 0">จ่ายโดย ${x.pay_method==='cash'?'เงินสด':'โอนเข้าบัญชี'}${x.receipt_no?' · อ้างอิงใบเสร็จ '+esc(x.receipt_no):''}${x.case_no?' · ศพที่ '+x.case_no+'/'+(Number(x.case_year)+543):''}</p>
+   <table class="sign" style="margin-top:6mm"><tr><td>ลงชื่อ ..............................</td><td>ลงชื่อ ..............................</td><td>ลงชื่อ ..............................</td></tr>
+    <tr><td>(${esc(x.created_by_name||'..............................')})</td><td>(${esc(x.payee_name)})</td><td>(..............................)</td></tr>
+    <tr><td>ผู้จ่ายเงิน</td><td>ผู้รับเงิน</td><td>เหรัญญิก (เจ้าหน้าที่)</td></tr></table></div>`;
+  try{await Promise.all([document.fonts.load("16pt THSN"),document.fonts.load("bold 16pt THSN")]);}catch(_){}
+  printHtml(`<style>@page{size:A4 portrait;margin:10mm 16mm 8mm 20mm}#receiptPrint .fs.disb{font-size:15pt;line-height:1.1}#receiptPrint .fs.disb .grid{font-size:15pt}#receiptPrint .fs.disb .org{font-size:17pt}</style>
+   ${copy('ต้นฉบับ (สมาคมฯ)')}<div style="border-top:1px dashed #666;margin:8mm 0 6mm;text-align:center;font-size:10pt;color:#666">ตัดตามรอยประ</div>${copy('สำเนา (ผู้รับเงิน)')}`);
+}
+async function accDisb(){
+  $('#accout').innerHTML=`<div class="card"><div class="row">${dateRange()}<label style="max-width:240px">ประเภท<select id="dbk"><option value="">ทั้งหมด</option>${Object.entries(DISB_TH).map(([k,v])=>`<option value="${k}">${v}</option>`).join('')}</select></label><button class="pri" id="dbgo">แสดง</button></div>
+   <p class="muted">ใบเบิกเงินออกจากหน้าใบเสร็จ (ปุ่ม "เบิกค่าตอบแทนประธานกลุ่ม") และหน้าศพ (ปุ่ม "ค่าแจ้งตาย") ทุกใบลงบัญชีค่าใช้จ่ายให้อัตโนมัติ</p><div id="dbout"></div></div>`;
+  const go=async()=>{try{readRange();}catch(e){$('#dbout').innerHTML=`<p class="err">${e.message}</p>`;return}
+    let q=sb.from('v_disbursements').select('*').gte('doc_date',ACCT.from).lte('doc_date',ACCT.to).order('doc_no',{ascending:false}).limit(1000);if($('#dbk').value)q=q.eq('kind',$('#dbk').value);
+    const {data,error}=await q;if(error){$('#dbout').innerHTML=`<p class="err">${esc(error.message)}</p>`;return}
+    const tot=data.reduce((s,x)=>s+Number(x.amount),0),canX=can('admin','approver');
+    $('#dbout').innerHTML=tbl('dbtab',[['เลขที่'],['วันที่'],['ประเภท'],['กลุ่ม'],['ผู้รับเงิน'],['รายการ'],['จำนวนเงิน',1],['']],
+      data.map(x=>[esc(x.doc_no)+(x.reverses?' <span class="tag b">ใบยกเลิก</span>':'')+(x.cancelled?' <span class="tag g">ถูกยกเลิก</span>':''),thDate(x.doc_date),DISB_TH[x.kind],esc(x.group_code||''),esc(x.payee_name),esc(x.description),baht(x.amount),
+        `<button data-dp="${x.id}">พิมพ์</button>${canX&&!x.reverses&&!x.cancelled?` <button class="bad" data-dx="${x.id}">ยกเลิก</button>`:''}`]),['','','','','','รวมสุทธิ',baht(tot),'']);
+    $('#dbout').querySelectorAll('[data-dp]').forEach(b=>b.onclick=()=>printDisb(b.dataset.dp));
+    $('#dbout').querySelectorAll('[data-dx]').forEach(b=>b.onclick=async()=>{const n=prompt('เหตุผลการยกเลิกใบเบิกเงิน');if(!n)return;
+      const {error}=await sb.rpc('disburse_cancel',{p_id:b.dataset.dx,p_note:n});if(error)alert(error.message);go();});};
+  $('#dbgo').onclick=go;go();
+}
 
 /* ---------- ใบสำคัญรับ / ใบสำคัญจ่าย ประจำวัน (สรุปจากรายการที่ผ่านบัญชีเงินสดในมือ) ---------- */
 async function accVch(){
