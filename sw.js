@@ -1,6 +1,6 @@
 /* ตัวช่วยให้เปิดแอปได้แม้ไม่มีอินเทอร์เน็ต: เก็บไฟล์หน้าเว็บไว้ในเครื่อง
    ข้อมูลจากฐานข้อมูล (Supabase) ไม่ผ่านไฟล์นี้ แอปเก็บสำเนาเองใน IndexedDB */
-const CACHE='samakom-shell-v2';
+const CACHE='samakom-shell-v3';
 const SHELL=['./','./index.html','./manifest.webmanifest','./logo.png','./icon-192.png','./icon-512.png','./favicon-32.png','./apple-touch-icon.png','./fonts/THSarabunNew-Regular.ttf','./fonts/THSarabunNew-Bold.ttf',
   'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js'];
 self.addEventListener('install',e=>{e.waitUntil(caches.open(CACHE).then(c=>Promise.all(SHELL.map(u=>c.add(new Request(u,{cache:'reload'})).catch(()=>{})))).then(()=>self.skipWaiting()));});
