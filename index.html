@@ -1299,15 +1299,58 @@ async function pageAccounting(){
   if(!ACCT.to){const t=todayISO();ACCT.to=t;ACCT.from=t.slice(0,4)+'-01-01';}
   $('#main').innerHTML='<div class="card"><p class="muted">กำลังโหลด...</p></div>';
   try{await loadAcc();}catch(e){$('#main').innerHTML=`<div class="card"><p class="err">${esc(e.message)}</p></div>`;return;}
-  const subs=[['fs','งบการเงิน'],['jv','สมุดรายวัน'],['gl','บัญชีแยกประเภท'],['coa','ผังบัญชีและตั้งค่า']];
+  const subs=[['fs','งบการเงิน'],['vch','ใบสำคัญรับ/จ่าย'],['jv','สมุดรายวัน'],['gl','บัญชีแยกประเภท'],['coa','ผังบัญชีและตั้งค่า']];
   $('#main').innerHTML=`<div class="card"><div class="row" style="justify-content:space-between;align-items:center"><h2 style="margin:0">บัญชีและงบการเงิน</h2>
    <div class="row">${subs.map(([k,l])=>`<button data-as="${k}" class="${ACCT.sub===k?'pri':''}">${l}</button>`).join('')}</div></div>
    <p class="muted" style="margin:8px 0 0">ลงบัญชีอัตโนมัติจากใบเสร็จและการจ่ายทายาทตั้งแต่ ${GLS.cutover_date?thDate(GLS.cutover_date.value):'-'} · ปิดงวดบัญชีถึง ${GLS.lock_date?thDate(GLS.lock_date.value):'-'} (บันทึกย้อนหลังก่อนวันนี้ไม่ได้)</p></div><div id="accout"></div>`;
   document.querySelectorAll('[data-as]').forEach(b=>b.onclick=()=>{ACCT.sub=b.dataset.as;pageAccounting()});
-  ({fs:accFS,jv:accJV,gl:accGL,coa:accCOA})[ACCT.sub]();
+  ({fs:accFS,vch:accVch,jv:accJV,gl:accGL,coa:accCOA})[ACCT.sub]();
 }
 const dateRange=()=>`<label style="max-width:170px">ตั้งแต่วันที่<input type="date" id="af" value="${ACCT.from}"></label><label style="max-width:170px">ถึงวันที่<input type="date" id="at" value="${ACCT.to}"></label>`;
 const readRange=()=>{ACCT.from=$('#af').value;ACCT.to=$('#at').value;if(!ACCT.from||!ACCT.to||ACCT.from>ACCT.to)throw new Error('ช่วงวันที่ไม่ถูกต้อง');};
+
+/* ---------- ใบสำคัญรับ / ใบสำคัญจ่าย ประจำวัน (สรุปจากรายการที่ผ่านบัญชีเงินสดในมือ) ---------- */
+async function accVch(){
+  ACCT.vd=ACCT.vd||todayISO();
+  $('#accout').innerHTML=`<div class="card"><div class="row"><label style="max-width:190px">วันที่<input type="date" id="vd" value="${ACCT.vd}"></label>
+   <button class="pri" id="vgo">แสดง</button><button id="vpr">พิมพ์ / บันทึกเป็น PDF</button></div>
+   <p class="muted">สรุปรายการบัญชีของวันที่เลือกที่รับหรือจ่ายผ่าน "เงินสดในมือ" เป็นใบสำคัญรับ 1 ใบ และใบสำคัญจ่าย 1 ใบ แบบเดียวกับรายงานใบสำคัญของระบบสหกรณ์ รายการที่ไม่ผ่านเงินสด (โอน / หักบัญชีสหกรณ์) แสดงท้ายหน้าเป็นใบสำคัญทั่วไป</p><div id="vout"></div></div>`;
+  $('#vgo').onclick=drawVch;$('#vd').onchange=drawVch;
+  $('#vpr').onclick=async()=>{const h=[...document.querySelectorAll('#vout .fs')].map(x=>x.outerHTML);if(!h.length)return;
+    try{await Promise.all([document.fonts.load("16pt THSN"),document.fonts.load("bold 16pt THSN")]);}catch(_){}
+    printHtml(`<style>@page{size:A4 portrait;margin:12mm 16mm 10mm 20mm}#receiptPrint .fs.vch{font-size:15pt;padding-top:3mm}#receiptPrint .fs.vch+.fs.vch{break-before:page}#receiptPrint .fs.vch .grid{font-size:15pt}#receiptPrint .fs.vch .org{font-size:18pt}#receiptPrint .fs.vch .title{font-size:17pt}#receiptPrint .fs.vch .period{font-size:15pt}</style>`+h.join(''));};
+  drawVch();
+}
+async function drawVch(){
+  const out=$('#vout'),d=$('#vd').value;ACCT.vd=d;if(!d)return;out.innerHTML='<p class="muted">กำลังโหลด...</p>';
+  const {data:E,error}=await sb.from('gl_entries').select('id,entry_no,description,source,gl_lines(account_code,debit,credit)').eq('entry_date',d).not('source','in','(opening,import)').order('entry_no');
+  if(error){out.innerHTML=`<p class="err">${esc(error.message)}</p>`;return}
+  const cash=(GLS.acc_cash&&GLS.acc_cash.value)||'11011001',nm=c=>(ACC.find(a=>a.code===c)||{}).name||'';
+  const G={rv:{e:[],m:{}},pv:{e:[],m:{}},jv:{e:[],m:{}}};
+  (E||[]).forEach(e=>{const L=e.gl_lines||[];const cn=L.filter(l=>l.account_code===cash).reduce((s,l)=>s+Number(l.debit)-Number(l.credit),0);
+    const k=Math.abs(cn)<0.005?(L.some(l=>l.account_code===cash)?'pv':'jv'):cn>0?'rv':'pv';G[k].e.push(e.entry_no);
+    L.forEach(l=>{G[k].m[l.account_code]=(G[k].m[l.account_code]||0)+Number(l.debit)-Number(l.credit);});});
+  const yy=String(Number(d.slice(0,4))+543).slice(2),no=p=>`${p}${yy}${d.slice(5,7)}${d.slice(8,10)}`;
+  const now=new Date(Date.now()+7*3600e3).toISOString(),stamp=`${now.slice(8,10)}/${now.slice(5,7)}/${Number(now.slice(0,4))+543} ${now.slice(11,19)}`;
+  const page=(k,type,label)=>{const g=G[k],codes=Object.keys(g.m).filter(c=>Math.abs(g.m[c])>=0.005);
+    codes.sort((a,b)=>k==='rv'?(a===cash?-1:b===cash?1:a<b?-1:1):k==='pv'?(a===cash?1:b===cash?-1:a<b?-1:1):a<b?-1:1);
+    let dr=0,cr=0;const rows=codes.map(c=>{const v=Math.round(g.m[c]*100)/100;if(v>0)dr+=v;else cr-=v;
+      return `<tr><td class="c">${esc(c)}</td><td>${esc(nm(c))}</td><td class="num">${v>0?fsN(v):''}</td><td class="num">${v<0?fsN(-v):''}</td></tr>`}).join('');
+    const tot=Math.round(dr*100)/100;
+    return `<div class="fs vch"><div class="head"><div class="org">${esc(FS_ORG)}</div><div class="title">รายงานใบสำคัญ</div><div class="period">วันที่ ${thLong(d)}</div></div>
+     <table style="margin:2mm 0"><tr><td>ประเภทใบสำคัญ <b>${type}</b></td><td style="text-align:right">พิมพ์วันที่ : ${stamp}</td></tr>
+     <tr><td>เลขที่ใบสำคัญ <b>${no(k.toUpperCase())}</b></td><td style="text-align:right">หน้า 1 / 1</td></tr></table>
+     ${codes.length?`<table class="grid"><colgroup><col style="width:26mm"><col><col style="width:34mm"><col style="width:34mm"></colgroup>
+      <thead><tr><th>รหัสบัญชี</th><th>รายการ</th><th>เดบิต</th><th>เครดิต</th></tr></thead>${rows}
+      <tr class="gsub"><td></td><td class="c">( ${label} )</td><td></td><td></td></tr>
+      <tr class="gtot"><td></td><td>จำนวนเงิน (${bahtText(tot)})</td><td class="num">${fsN(dr,false)}</td><td class="num">${fsN(cr,false)}</td></tr></table>
+      <p class="note">อ้างอิงรายการในสมุดรายวัน ${g.e.length} รายการ: ${g.e.map(esc).join(', ')}</p>`:`<p style="margin:6mm 0" class="c">ไม่มีรายการ${label}</p>`}
+     <table class="sign"><tr><td>..........................................</td><td>..........................................</td><td>..........................................</td></tr>
+      <tr><td>ผู้บันทึกข้อมูล</td><td>ผู้ตรวจสอบ</td><td>ผู้อนุมัติ</td></tr></table></div>`;};
+  out.innerHTML=`<div class="fspaper" style="max-width:210mm">${page('rv','ใบสำคัญรับ','เงินสดรับประจำวัน')}</div>
+   <div class="fspaper" style="max-width:210mm">${page('pv','ใบสำคัญจ่าย','เงินสดจ่ายประจำวัน')}</div>
+   ${G.jv.e.length?`<div class="fspaper" style="max-width:210mm">${page('jv','ใบสำคัญทั่วไป','รายการที่ไม่ผ่านเงินสด')}</div>`:''}`;
+}
 
 /* ---------- งบการเงิน (หน้ารายงานทางการ ฟอนต์ TH Sarabun New) ---------- */
 const FS_CSS=`@font-face{font-family:'THSN';src:local('TH Sarabun New'),local('THSarabunNew'),url('fonts/THSarabunNew-Regular.ttf') format('truetype');font-weight:400}
