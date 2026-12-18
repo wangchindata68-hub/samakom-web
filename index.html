@@ -214,29 +214,51 @@ async function exportMembers(){
   const a=document.createElement('a');a.href=URL.createObjectURL(new Blob(['﻿'+csv],{type:'text/csv'}));a.download='members.csv';a.click();
 }
 /* ===== รับเงินรายกลุ่ม ===== */
-let RCV={g:'',rows:[],open:{}};
+let RCV={g:'',rows:[],open:{},mode:'group',only:null};
 async function pageReceive(){
-  $('#main').innerHTML=`<div class="card"><h2>รับเงินรายกลุ่ม (ใบเสร็จรวม 1 ใบ พร้อมรายละเอียดรายสมาชิก)</h2>
-  <div class="row"><label style="max-width:170px">กลุ่ม<select id="rg">${groupOpts(RCV.g,false)}</select></label>
+  const one=RCV.mode==='one';
+  $('#main').innerHTML=`<div class="card"><div class="row" style="justify-content:space-between;align-items:center"><h2 style="margin:0">${one?'รับเงินรายคน (ใบเสร็จ 1 ใบต่อ 1 คน)':'รับเงินรายกลุ่ม (ใบเสร็จรวม 1 ใบ พร้อมรายละเอียดรายสมาชิก)'}</h2>
+   <div class="row"><button data-rm="one" class="${one?'pri':''}">รับเงินรายคน</button><button data-rm="group" class="${one?'':'pri'}">รับเงินรายกลุ่ม</button></div></div>
+  ${one?`<div class="row" style="margin-top:10px"><label style="max-width:170px">กลุ่ม (ไม่บังคับ)<select id="rsg">${groupOpts(RCV.sg||'')}</select></label><label>ค้นหาเลขทะเบียนหรือชื่อ-สกุล<input id="rsq" placeholder="เช่น 4883 หรือ แปงขา" value="${esc(RCV.sq||'')}"></label><button id="rsgo">ค้นหา</button></div><div id="rsres"></div>`:''}
+  <div class="row" style="margin-top:10px">${one?'':`<label style="max-width:170px">กลุ่ม<select id="rg">${groupOpts(RCV.g,false)}</select></label>`}
   <label>ผู้นำส่งเงิน<input id="rp" placeholder="เช่น ผู้ประสานงานกลุ่ม"></label>
   <label style="max-width:180px">ช่องทาง<select id="rc">${Object.entries(CH_TH).map(([k,v])=>`<option value="${k}">${v}</option>`).join('')}</select></label>
   <label style="max-width:200px">เลขอ้างอิง (โอน/หักบัญชี)<input id="rr"></label></div>
   <div class="row" style="margin-top:10px"><label style="max-width:200px">ประเภทเงิน<select id="rk">${['topup','bill','annual_fee','entry_fee'].map(k=>`<option value="${k}">${KIND_TH[k]}</option>`).join('')}</select></label>
-  <label style="max-width:180px">ใส่ยอดเท่ากันทุกคน<input id="ra" type="number" min="0" step="0.01"></label><button id="rfill">ใส่ให้ทุกคน</button><button id="rclr">ล้างยอด</button></div>
+  ${one?'':`<label style="max-width:180px">ใส่ยอดเท่ากันทุกคน<input id="ra" type="number" min="0" step="0.01"></label><button id="rfill">ใส่ให้ทุกคน</button><button id="rclr">ล้างยอด</button>`}</div>
   <p class="muted" style="margin:6px 0 0">"ชำระตามใบแจ้งยอด" จะตัดยอดค้างงวดเก่าสุดก่อน ส่วนที่เกินเป็นเงินล่วงหน้าให้อัตโนมัติ ใบเสร็จจะระบุงวดและเลขศพที่ชำระ ส่วน "เงินล่วงหน้า" เป็นเงินฝากไว้ ยังไม่ผูกกับศพใด ระบบจะตัดเมื่อปิดงวดและบันทึกว่าตัดศพใดไว้ในประวัติของสมาชิก</p>
-  <div id="rlist" style="margin-top:12px"><p class="muted">เลือกกลุ่มเพื่อแสดงรายชื่อ</p></div></div><div class="card" id="qcard"></div>${OFFLINE?'':importCard()}`;
+  <div id="rlist" style="margin-top:12px"><p class="muted">${one?'ค้นหาแล้วกด "เลือก" ที่สมาชิกที่มาชำระ':'เลือกกลุ่มเพื่อแสดงรายชื่อ'}</p></div></div><div class="card" id="qcard"></div>${OFFLINE?'':importCard()}`;
   if(!OFFLINE)bindImport();renderQueue();
+  document.querySelectorAll('[data-rm]').forEach(b=>b.onclick=()=>{if(RCV.mode===b.dataset.rm)return;RCV.mode=b.dataset.rm;RCV.only=null;if(RCV.mode==='one')RCV.g='';pageReceive();});
+  if(one){$('#rsgo').onclick=searchRcvOne;$('#rsq').onkeydown=e=>{if(e.key==='Enter')searchRcvOne()};$('#rsg').onchange=searchRcvOne;
+    if(RCV.only&&RCV.g)loadRcv();else if(RCV.sq)searchRcvOne();return;}
   $('#rg').onchange=()=>{RCV.g=$('#rg').value;loadRcv()};
   $('#rfill').onclick=()=>{document.querySelectorAll('#rlist input.amt').forEach(i=>i.value=$('#ra').value);sumRcv()};
   $('#rclr').onclick=()=>{document.querySelectorAll('#rlist input.amt').forEach(i=>i.value='');sumRcv()};
   if(RCV.g)loadRcv();
 }
+async function searchRcvOne(){
+  const q=$('#rsq').value.trim(),g=$('#rsg').value,el=$('#rsres');RCV.sq=q;RCV.sg=g;
+  if(!q&&!g){el.innerHTML='<p class="muted">ใส่เลขทะเบียนหรือชื่อที่ต้องการค้นหา</p>';return}
+  const st=['active','warning','pending'],num=/^\d+$/.test(q);let L;
+  if(OFFLINE){const t=q.toLowerCase();L=SNAP.members.filter(m=>st.includes(m.status)&&(!g||m.group_code===g)&&(!q||(num?String(m.reg_no)===q:(`${m.first_name||''} ${m.last_name||''}`).toLowerCase().includes(t)))).slice(0,30);}
+  else{let x=sb.from('v_member_balance').select('id,group_code,reg_no,prefix,first_name,last_name,status,advance_now,notice_due').in('status',st).order('group_code').order('reg_no').limit(30);
+    if(g)x=x.eq('group_code',g);
+    if(q){if(num)x=x.eq('reg_no',q);else{const w=q.replace(/[,()%*\\]/g,' ').trim().split(/\s+/);w.forEach(t=>{x=x.or(`first_name.ilike.%${t}%,last_name.ilike.%${t}%`)});}}
+    const {data,error}=await x;if(error){el.innerHTML=`<p class="err">${esc(error.message)}</p>`;return}L=data;}
+  if(!L.length){el.innerHTML='<p class="muted">ไม่พบสมาชิกที่ยังเป็นสมาชิกอยู่ ตามคำค้นนี้</p>';return}
+  el.innerHTML=`<div class="scroll" style="margin-top:8px"><table><thead><tr><th>กลุ่ม</th><th>เลขทะเบียน</th><th>ชื่อ-สกุล</th><th class="n">ล่วงหน้าคงเหลือ</th><th class="n">ใบแจ้งยอดค้าง</th><th></th></tr></thead><tbody>
+   ${L.map((m,i)=>`<tr${RCV.only===m.id?' style="background:#eef6ff"':''}><td>${esc(m.group_code)}</td><td>${esc(m.reg_no)}</td><td>${esc(nameOf(m))}</td><td class="n">${baht(m.advance_now)}</td><td class="n">${+m.notice_due?baht(m.notice_due):''}</td><td><button data-pick="${i}">เลือก</button></td></tr>`).join('')}</tbody></table></div>${L.length===30?'<p class="muted">แสดง 30 รายการแรก พิมพ์คำค้นให้ละเอียดขึ้น</p>':''}`;
+  el.querySelectorAll('button[data-pick]').forEach(b=>b.onclick=()=>{const m=L[+b.dataset.pick];RCV.only=m.id;RCV.g=m.group_code;$('#rp').value=nameOf(m);el.innerHTML='';loadRcv();});
+  if(L.length===1&&RCV.only!==L[0].id)el.querySelector('button[data-pick]').click();
+}
 async function loadRcv(){
   if(!RCV.g){$('#rlist').innerHTML='';return}
   const PQ=await pendingByMember();
-  if(OFFLINE){RCV.rows=SNAP.members.filter(m=>m.group_code===RCV.g&&['active','warning','pending'].includes(m.status)).sort((a,b)=>String(a.reg_no).localeCompare(String(b.reg_no),undefined,{numeric:true}));RCV.open={};return drawRcv(RCV.rows,PQ);}
+  if(OFFLINE){RCV.rows=SNAP.members.filter(m=>m.group_code===RCV.g&&(!RCV.only||m.id===RCV.only)&&['active','warning','pending'].includes(m.status)).sort((a,b)=>String(a.reg_no).localeCompare(String(b.reg_no),undefined,{numeric:true}));RCV.open={};return drawRcv(RCV.rows,PQ);}
   const {data,error}=await sb.from('v_member_balance').select('id,reg_no,prefix,first_name,last_name,status,advance_now,notice_due').eq('group_code',RCV.g).in('status',['active','warning','pending']).order('reg_no');
   if(error){$('#rlist').innerHTML=`<p class="err">${esc(error.message)}</p>`;return}
+  if(RCV.mode==='one'&&RCV.only){const x=data.filter(m=>m.id===RCV.only);data.length=0;data.push(...x);}
   RCV.rows=data;const due=data.filter(x=>+x.notice_due>0).map(x=>x.id);RCV.open={};
   if(due.length){const [{data:cc},{data:bl}]=await Promise.all([sb.from('cycle_charges').select('member_id,amount,from_advance,cycles!inner(id,ym,status,totals)').in('member_id',due).eq('cycles.status','approved'),
       sb.from('receipt_lines').select('member_id,cycle_id,amount').in('member_id',due).eq('kind','bill')]);
@@ -263,7 +285,7 @@ async function saveRcv(){
     lines:l.map(x=>({member_id:x.m.id,kind,amount:x.a,reg_no:x.m.reg_no,name:nameOf(x.m)})),total,date:todayISO(),created_at:new Date().toISOString(),status:'pending'};
   const dup=await findDup(it).catch(()=>null);
   if(dup&&!confirm(`รายการนี้เหมือนกับที่บันทึกไว้แล้ว (${dup.offline_no||''} ${thDT(dup.created_at)})\nกลุ่มเดียวกัน คนเดียวกัน ยอดเท่ากัน\n\nถ้าเป็นเงินคนละก้อนจริง กด "ตกลง" เพื่อบันทึกต่อ\nถ้าเผลอกดซ้ำ กด "ยกเลิก"`))return;
-  if(!confirm(OFFLINE?`ตอนนี้ไม่มีอินเทอร์เน็ต\nบันทึกรับเงินกลุ่ม ${RCV.g} จำนวน ${l.length} ราย รวม ${baht(total)} บาท ไว้ในเครื่อง และออกใบรับเงินชั่วคราว\nระบบจะออกใบเสร็จจริงให้เองเมื่อมีเน็ต ?`:`ออกใบเสร็จกลุ่ม ${RCV.g} จำนวน ${l.length} ราย รวม ${baht(total)} บาท ?`))return;
+  if(!confirm(OFFLINE?`ตอนนี้ไม่มีอินเทอร์เน็ต\nบันทึกรับเงินกลุ่ม ${RCV.g} จำนวน ${l.length} ราย รวม ${baht(total)} บาท ไว้ในเครื่อง และออกใบรับเงินชั่วคราว\nระบบจะออกใบเสร็จจริงให้เองเมื่อมีเน็ต ?`:(RCV.mode==='one'?`ออกใบเสร็จให้ ${nameOf(l[0].m)} (กลุ่ม ${RCV.g} เลขทะเบียน ${l[0].m.reg_no}) จำนวน ${baht(total)} บาท ?`:`ออกใบเสร็จกลุ่ม ${RCV.g} จำนวน ${l.length} ราย รวม ${baht(total)} บาท ?`)))return;
   $('#rsave').disabled=true;
   try{
     if(!OFFLINE){
@@ -302,7 +324,7 @@ async function loadReceipts(){
 async function showReceipt(id){
   const [{data:r},{data:lines}]=await Promise.all([sb.from('v_receipts').select('*').eq('id',id).single(),
     sb.from('receipt_lines').select('line_no,amount,kind,cycle_id,cycles(ym,totals),members(reg_no,prefix,first_name,last_name)').eq('batch_id',id).order('line_no')]);
-  const html=`<div style="text-align:center"><img src="logo.png" alt="" style="width:60px;height:60px;display:block;margin:0 auto 2px"><b style="font-size:16px">${ORG_NAME}</b><br>${r.reverses?'ใบยกเลิกใบเสร็จ':'ใบเสร็จรับเงิน (รวมรายกลุ่ม)'}</div>
+  const html=`<div style="text-align:center"><img src="logo.png" alt="" style="width:60px;height:60px;display:block;margin:0 auto 2px"><b style="font-size:16px">${ORG_NAME}</b><br>${r.reverses?'ใบยกเลิกใบเสร็จ':lines.length>1?'ใบเสร็จรับเงิน (รวมรายกลุ่ม)':'ใบเสร็จรับเงิน'}</div>
   <p>เลขที่ <b>${esc(r.receipt_no)}</b> &nbsp; วันที่ ${thDate(r.received_on)} &nbsp; กลุ่ม ${esc(r.group_code||'-')}<br>ได้รับเงินจาก ${esc(r.payer_name||'-')} &nbsp; ช่องทาง ${CH_TH[r.channel]}${r.ref?' เลขอ้างอิง '+esc(r.ref):''}${r.offline_no?'<br>อ้างอิงใบรับเงินชั่วคราว '+esc(r.offline_no):''}${r.note?'<br>หมายเหตุ '+esc(r.note):''}</p>
   <table style="width:100%"><tr><th>ลำดับ</th><th>เลขทะเบียน</th><th>ชื่อ-สกุล</th><th>รายการ</th><th class="n">จำนวนเงิน</th></tr>
   ${lines.map(l=>`<tr><td>${l.line_no}</td><td>${esc(l.members.reg_no)}</td><td>${esc(nameOf(l.members))}</td><td>${KIND_TH[l.kind]}${l.cycles?'<br><small>'+esc(cycleLabel(l.cycles))+'</small>':''}</td><td class="n">${baht(l.amount)}</td></tr>`).join('')}
