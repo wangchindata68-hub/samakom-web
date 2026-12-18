@@ -286,8 +286,8 @@ const cycleLabel=c=>c?'งวด '+ymTh(c.ym)+' '+caseRange(c.totals):'';
 /* ===== ใบเสร็จ ===== */
 async function pageReceipts(){
   $('#main').innerHTML=`<div class="card"><h2>ใบเสร็จ</h2><div class="row"><label style="max-width:170px">กลุ่ม<select id="pg">${groupOpts('')}</select></label>
-  <label style="max-width:180px">ตั้งแต่วันที่<input type="date" id="pd1"></label><label style="max-width:180px">ถึงวันที่<input type="date" id="pd2"></label><button id="pgo">แสดง</button></div><div id="plist" style="margin-top:12px"></div></div>`;
-  $('#pgo').onclick=loadReceipts;loadReceipts();
+  <label style="max-width:180px">ตั้งแต่วันที่<input type="date" id="pd1"></label><label style="max-width:180px">ถึงวันที่<input type="date" id="pd2"></label><button id="pgo">แสดง</button><button id="pcv" title="ใช้วันที่ในช่อง ตั้งแต่วันที่ (ถ้าว่างใช้วันนี้)">พิมพ์ใบปะหน้าประจำวัน</button></div><div id="plist" style="margin-top:12px"></div></div>`;
+  $('#pgo').onclick=loadReceipts;$('#pcv').onclick=()=>dailyCover($('#pd1').value||todayISO());loadReceipts();
 }
 async function loadReceipts(){
   let q=sb.from('v_receipts').select('*').order('created_at',{ascending:false}).limit(300);
@@ -528,11 +528,11 @@ let RCN={ym:''};
 async function pageRecon(){
   RCN.ym=RCN.ym||curYm();
   $('#main').innerHTML=`<div class="card"><h2>กระทบยอดรายวัน</h2><p class="muted">เทียบยอดที่ระบบรับเงินแต่ละวัน กับยอดเข้าบัญชีตามสมุดบัญชีสหกรณ์ เงินสดต้องนำฝากสหกรณ์ ถือเงินสดได้ไม่เกินวงเงินตามข้อ 47</p>
-  <div class="row"><label style="max-width:220px">เดือน<select id="rym">${monthOpts(RCN.ym)}</select></label></div><div id="rout" style="margin-top:12px"><p class="muted">กำลังโหลด...</p></div></div>
+  <div class="row"><label style="max-width:220px">เดือน<select id="rym">${monthOpts(RCN.ym)}</select></label><label style="max-width:200px">วันที่ (ใบปะหน้า)<input type="date" id="rcd" value="${todayISO()}"></label><button id="rcvb">พิมพ์ใบปะหน้าประจำวัน</button></div><div id="rout" style="margin-top:12px"><p class="muted">กำลังโหลด...</p></div></div>
   <div class="card"><h2>สรุปกระทบยอดย้อนหลังรายเดือน</h2><p class="muted">สรุปจากใบเสร็จในระบบและยอดตามสมุดที่บันทึกไว้ในตารางกระทบยอด กด "ดูรายวัน" เพื่อเปิดรายละเอียดของเดือนนั้นด้านบน</p>
   <div class="row"><label style="max-width:220px">ตั้งแต่เดือน<select id="rmf">${monthOpts(RCN.mf||ymAdd(curYm(),-11))}</select></label><label style="max-width:220px">ถึงเดือน<select id="rmt">${monthOpts(RCN.mt||curYm())}</select></label></div>
   <div id="rmon" style="margin-top:12px"><p class="muted">กำลังโหลด...</p></div></div>`;
-  $('#rym').onchange=()=>{RCN.ym=$('#rym').value;loadRecon()};loadRecon();
+  $('#rym').onchange=()=>{RCN.ym=$('#rym').value;loadRecon()};loadRecon();$('#rcvb').onclick=()=>dailyCover($('#rcd').value);
   ['#rmf','#rmt'].forEach(x=>$(x).onchange=()=>{RCN.mf=$('#rmf').value;RCN.mt=$('#rmt').value;loadReconMonths()});loadReconMonths();
 }
 async function loadReconMonths(){
@@ -568,7 +568,7 @@ async function loadRecon(){
     return [thDate(x.d),n0(x.n),baht(x.cash)+(over?` <span class="tag b">เกิน ${n0(limit)}</span>`:''),baht(x.bank),'<b>'+baht(sys)+'</b>',
       edit?`<input type="number" step="0.01" data-book="${x.d}" value="${book==null?'':book}" style="width:130px;text-align:right">`:baht(book),
       diff==null?'<span class="muted">ยังไม่กรอก</span>':Math.abs(diff)<0.005?'<span class="tag">ตรงกัน</span>':`<span style="color:var(--bad)">${baht(diff)}</span>`,
-      edit?`<input data-note="${x.d}" value="${esc(x.note||'')}" style="width:160px">`:esc(x.note||'')];});
+      (edit?`<input data-note="${x.d}" value="${esc(x.note||'')}" style="width:160px">`:esc(x.note||''))+` <button data-cover="${x.d}">ใบปะหน้า</button>`];});
   $('#rout').innerHTML=`<div class="kpi"><div><span class="muted">รับเงินสดทั้งเดือน</span><b>${baht(T.cash)}</b></div><div><span class="muted">โอนและหักบัญชีสหกรณ์</span><b>${baht(T.bank)}</b></div>
    <div><span class="muted">ระบบรับรวม</span><b>${baht(T.cash+T.bank)}</b></div><div><span class="muted">ยอดตามสมุด (${T.has} วันที่กรอก)</span><b>${baht(T.book)}</b><span class="muted">${T.diff?T.diff+' วันไม่ตรง':''}</span></div></div>
    ${T.over?`<div class="notice" style="margin-top:10px">มี ${T.over} วันที่รับเงินสดเกิน ${n0(limit)} บาท ต้องนำฝากเข้าบัญชีสหกรณ์ (ข้อ 47)</div>`:''}
@@ -578,8 +578,79 @@ async function loadRecon(){
   const save=async(d,patch)=>{const {error}=await sb.from('daily_recon').upsert({recon_date:d,...patch},{onConflict:'recon_date'});
     $('#rmsg2').innerHTML=error?`<p class="err">${esc(error.message)}</p>`:'<p class="ok">บันทึกแล้ว</p>';if(!error){loadRecon();if($('#rmon'))loadReconMonths();}};
   $('#rout').querySelectorAll('input[data-book]').forEach(i=>i.onchange=()=>save(i.dataset.book,{book_amount:i.value===''?null:Number(i.value)}));
-  $('#rout').querySelectorAll('input[data-note]').forEach(i=>i.onchange=()=>save(i.dataset.note,{note:i.value.trim()||null}));
+  $('#rout').querySelectorAll('button[data-cover]').forEach(b=>b.onclick=()=>dailyCover(b.dataset.cover));$('#rout').querySelectorAll('input[data-note]').forEach(i=>i.onchange=()=>save(i.dataset.note,{note:i.value.trim()||null}));
   if($('#raddb'))$('#raddb').onclick=()=>{const d=$('#radd').value;if(d)save(d,{book_amount:0});};
+}
+
+/* ---------- ใบปะหน้าสรุปรับเงินสงเคราะห์ประจำวัน (A4 / TH Sarabun New) ---------- */
+async function dailyCover(d){
+  if(!d){alert('เลือกวันที่ก่อน');return}
+  const [{data:B,error},{data:S},{data:A},{data:rc},lim]=await Promise.all([
+    sb.from('v_receipts').select('id,receipt_no,received_on,channel,reverses,cancelled,total,group_code,payer_name').eq('received_on',d).order('receipt_no'),
+    sb.from('gl_settings').select('key,value'),sb.from('gl_accounts').select('code,name'),
+    sb.from('daily_recon').select('book_amount,note').eq('recon_date',d).maybeSingle(),ruleNow('cash_limit',d)]);
+  if(error){alert(error.message);return}
+  const set=Object.fromEntries((S||[]).map(x=>[x.key,x.value])),acn=Object.fromEntries((A||[]).map(x=>[x.code,x.name]));
+  const ac=k=>set['acc_'+k]||{cash:'11011001',transfer:'11013001',coop_deduct:'11013001',advance:'21993001',annual_fee:'48120000',entry_fee:'48110000'}[k];
+  const ids=(B||[]).map(b=>b.id),orig=(B||[]).filter(b=>!b.reverses),rev=(B||[]).filter(b=>b.reverses);
+  const [{data:L,error:e2},{data:RO},{data:RL}]=await Promise.all([
+    ids.length?sb.from('receipt_lines').select('batch_id,kind,amount').in('batch_id',ids):{data:[]},
+    rev.length?sb.from('receipt_batches').select('id,receipt_no,received_on').in('id',rev.map(b=>b.reverses)):{data:[]},
+    orig.some(b=>b.cancelled)?sb.from('receipt_batches').select('reverses,receipt_no,received_on').in('reverses',orig.filter(b=>b.cancelled).map(b=>b.id)):{data:[]}]);
+  if(e2){alert(e2.message);return}
+  const ch=Object.fromEntries((B||[]).map(b=>[b.id,b.channel])),K={topup:0,bill:0,annual_fee:0,entry_fee:0},C={cash:0,transfer:0,coop_deduct:0};
+  (L||[]).forEach(l=>{const a=Number(l.amount);K[l.kind]=(K[l.kind]||0)+a;C[ch[l.batch_id]]+=a;});
+  const r2=x=>Math.round(x*100)/100,cr=r2(K.topup+K.bill+K.annual_fee+K.entry_fee),dr=r2(C.cash+C.transfer+C.coop_deduct);
+  const nos=(B||[]).map(b=>b.receipt_no).filter(Boolean).sort(),live=orig.filter(b=>!b.cancelled);
+  const roN=Object.fromEntries((RO||[]).map(x=>[x.id,x])),rlN=Object.fromEntries((RL||[]).map(x=>[x.reverses,x]));
+  const cancelledToday=orig.filter(b=>b.cancelled).map(b=>{const x=rlN[b.id];return `${esc(b.receipt_no)}${x?` (ยกเลิกโดยใบ ${esc(x.receipt_no)}${x.received_on!==d?' วันที่ '+thDate(x.received_on):''})`:''}`});
+  const origIds=new Set(orig.map(b=>b.id)),revOld=rev.filter(b=>!origIds.has(b.reverses)).map(b=>{const o=roN[b.reverses];return `${esc(b.receipt_no)} ยกเลิกใบ ${esc(o?o.receipt_no:'-')}${o?' ของวันที่ '+thDate(o.received_on):''} ยอด ${fsN(-b.total,false)} บาท`});
+  const laterCancel=orig.filter(b=>b.cancelled&&rlN[b.id]&&rlN[b.id].received_on!==d).length;
+  const book=rc&&rc.book_amount!=null?Number(rc.book_amount):null,bankSys=r2(C.transfer+C.coop_deduct),limit=Number(lim||5000);
+  const row=(a,b,c,cls='')=>`<tr class="${cls}"><td class="c">${a}</td><td>${b}</td><td class="num">${c}</td></tr>`;
+  const grid=(h,rows,tot)=>`<table class="grid"><colgroup><col style="width:28mm"><col><col style="width:38mm"></colgroup><thead><tr><th>รหัสบัญชี</th><th>${h}</th><th>จำนวนเงิน (บาท)</th></tr></thead>${rows}<tr class="gtot"><td></td><td>${tot[0]}</td><td class="num">${fsN(tot[1],false)}</td></tr></table>`;
+  const nm=k=>esc(acn[ac(k)]||'');
+  const body=`<table style="margin-bottom:2mm"><colgroup><col style="width:52mm"><col></colgroup>
+   <tr><td><b>วันที่รับเงิน</b></td><td>${thLong(d)}</td></tr>
+   <tr><td><b>เลขที่ใบเสร็จ</b></td><td>${nos.length?`${esc(nos[0])} ถึง ${esc(nos[nos.length-1])} (ออกทั้งหมด ${n0(nos.length)} ฉบับ)`:'ไม่มีการออกใบเสร็จ'}</td></tr>
+   <tr><td><b>ใบเสร็จใช้งานจริง</b></td><td>${n0(live.length)} ฉบับ</td></tr>
+   <tr><td style="vertical-align:top"><b>ใบเสร็จที่ยกเลิก</b></td><td>${cancelledToday.length?cancelledToday.join(', '):'ไม่มี'}</td></tr>
+   ${revOld.length?`<tr><td style="vertical-align:top"><b>ยกเลิกใบเสร็จของวันก่อน</b></td><td>${revOld.join('<br>')}</td></tr>`:''}</table>
+  <p style="margin:2mm 0 1mm"><b>1. สรุปยอดรับสุทธิแยกตามประเภทบัญชี (ด้านเครดิต)</b></p>
+  ${grid('ชื่อบัญชี / รายการ',
+    row(ac('advance'),`${nm('advance')||'เงินสงเคราะห์ศพ (รับล่วงหน้า)'}`,fsN(K.topup+K.bill),'gsub')+
+    row('',`&nbsp;&nbsp;&nbsp;- เติมเงินล่วงหน้า`,fsN(K.topup))+row('',`&nbsp;&nbsp;&nbsp;- ชำระตามใบแจ้งยอด`,fsN(K.bill))+
+    row(ac('annual_fee'),`รายได้ค่าบำรุงรายปี${nm('annual_fee')?' ('+nm('annual_fee')+')':''}`,fsN(K.annual_fee))+
+    row(ac('entry_fee'),`รายได้ค่าสมัครสมาชิกใหม่${nm('entry_fee')?' ('+nm('entry_fee')+')':''}`,fsN(K.entry_fee)),
+    ['รวมรับสุทธิ',cr])}
+  <p style="margin:1mm 0 3mm">จำนวนเงินตัวอักษร <b>(${cr<0?'ลบ':''}${bahtText(cr)})</b></p>
+  <p style="margin:2mm 0 1mm"><b>2. สรุปยอดรับแยกตามช่องทางรับเงิน (ด้านเดบิต)</b></p>
+  ${grid('ช่องทาง / ชื่อบัญชี',
+    row(ac('cash'),`เงินสด${nm('cash')?' ('+nm('cash')+')':''}`,fsN(C.cash))+
+    row(ac('transfer'),`โอนเข้าบัญชีสหกรณ์${nm('transfer')?' ('+nm('transfer')+')':''}`,fsN(C.transfer))+
+    row(ac('coop_deduct'),`หักบัญชีสหกรณ์${nm('coop_deduct')?' ('+nm('coop_deduct')+')':''}`,fsN(C.coop_deduct)),
+    ['รวมรับ',dr])}
+  <table style="margin-top:2mm"><colgroup><col><col style="width:38mm"></colgroup>
+   <tr><td>ตรวจสอบดุล (เดบิต ${fsN(dr,false)} / เครดิต ${fsN(cr,false)})</td><td class="num"><b>${Math.abs(dr-cr)<0.005?'ถูกต้อง ดุลตรงกัน':'ไม่ดุล ต่าง '+fsN(dr-cr,false)}</b></td></tr>
+   <tr><td>ยอดรับทั้งหมดในระบบ (เงินสด + โอน + หักบัญชี)</td><td class="num">${fsN(dr,false)}</td></tr>
+   <tr><td>ยอดเข้าบัญชีตามสมุดบัญชีสหกรณ์ (กรอกในหน้ากระทบยอด)</td><td class="num">${book==null?'ยังไม่กรอก':fsN(book,false)}</td></tr>
+   <tr><td><b>ผลต่าง</b>${book!=null&&Math.abs(book-dr)>=0.005?' (ตรวจเงินสดที่ยังไม่นำฝาก หรือใบเสร็จของวันนี้)':''}</td><td class="num"><b>${book==null?'-':Math.abs(book-dr)<0.005?'ตรงกัน':fsN(book-dr,false)}</b></td></tr>
+   ${C.cash>limit?`<tr><td colspan="2">เงินสดรับวันนี้เกินวงเงินถือเงินสด ${n0(limit)} บาท ต้องนำฝากเข้าบัญชีสหกรณ์ (ข้อ 47)</td></tr>`:''}
+   ${rc&&rc.note?`<tr><td colspan="2">หมายเหตุกระทบยอด: ${esc(rc.note)}</td></tr>`:''}</table>
+  <p style="margin:3mm 0 1mm"><b>3. เอกสารแนบ</b></p>
+  <table><tr><td>☐ สำเนาใบเสร็จรับเงินที่ใช้งาน จำนวน ${n0(live.length)} ฉบับ</td><td>☐ ใบเสร็จที่ยกเลิก (ต้นฉบับครบทุกส่วน) จำนวน ${n0(cancelledToday.length+revOld.length)} ฉบับ</td></tr>
+   <tr><td>☐ หลักฐานการโอน / สลิป / ใบนำฝาก</td><td>☐ รายงานหักบัญชีสหกรณ์ (ไฟล์นำเข้า)</td></tr>
+   <tr><td>☐ สำเนาสมุดบัญชีสหกรณ์หน้าที่มีรายการวันนี้</td><td>☐ อื่น ๆ ............................................</td></tr></table>
+  ${laterCancel?`<p class="note">หมายเหตุ: ใบเสร็จของวันนี้ ${laterCancel} ฉบับถูกยกเลิกในวันหลัง ยอดของวันนี้ยังรวมใบนั้นอยู่ และจะหักออกในวันที่ยกเลิก</p>`:''}`;
+  const sign=`<table class="sign"><tr><td>ลงชื่อ ....................................</td><td>ลงชื่อ ....................................</td><td>ลงชื่อ ....................................</td></tr>
+   <tr><td>(....................................)</td><td>(....................................)</td><td>(....................................)</td></tr>
+   <tr><td>ผู้จัดทำ / ผู้รับเงิน</td><td>ผู้ตรวจสอบ / ผู้จัดการ</td><td>ผู้บันทึกบัญชี</td></tr>
+   <tr><td>วันที่ ........../........../..........</td><td>วันที่ ........../........../..........</td><td>วันที่ ........../........../..........</td></tr></table>`;
+  const html=`<div class="fs cover"><div class="head"><img src="logo.png" alt=""><div class="org">${esc(FS_ORG)}</div><div class="title">ใบปะหน้าสรุปรับเงินสงเคราะห์ประจำวัน</div>
+   <div class="period">ประจำวันที่ ${thLong(d)}</div></div><hr class="rule">${body}${sign}</div>`;
+  openDlg(`<div class="fspaper" style="max-width:210mm">${html}</div><div class="row" style="margin-top:12px"><button class="pri" id="cvp">พิมพ์ / บันทึกเป็น PDF</button><button onclick="closeDlg()">ปิด</button></div>`);
+  $('#cvp').onclick=async()=>{try{await Promise.all([document.fonts.load("16pt THSN"),document.fonts.load("bold 16pt THSN")]);}catch(_){}
+    printHtml(`<style>@page{size:A4 portrait;margin:9mm 14mm 8mm 18mm}#receiptPrint .fs.cover{font-size:14pt;line-height:1.05}#receiptPrint .fs.cover .grid{font-size:14pt}#receiptPrint .fs.cover .head img{width:14mm;height:14mm}#receiptPrint .fs.cover .org{font-size:18pt}#receiptPrint .fs.cover .title{font-size:17pt}#receiptPrint .fs.cover .period{font-size:15pt}#receiptPrint .fs.cover .sign{margin-top:7mm}</style>${html}`);};
 }
 
 /* ===== รายงาน ===== */
