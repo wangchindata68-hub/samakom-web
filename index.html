@@ -693,8 +693,8 @@ async function dailyCover(d){
 /* ===== รายงาน ===== */
 const REPORTS=[
  ['r1','1. ทะเบียนคุมสมาชิกรายสาขา'],['r2','2. ปิดงวดรายศพ แยกบัญชีค่าจัดการ/กองทุนสงเคราะห์'],['r3','3. คุมยอดเงินสงเคราะห์ล่วงหน้า รายกลุ่ม'],
- ['r7','4. เงินล่วงหน้าคงเหลือรายคน'],['r4','5. สมาชิกเงินล่วงหน้าต่ำกว่าเกณฑ์ / ค้างชำระ'],['r5','6. การจ่ายเงินสงเคราะห์ทายาท'],['r6','7. สรุปรับเงินรายกลุ่ม'],['r11','8. รายชื่อผู้เสียชีวิต (ศพที่บันทึก + ข้อมูลเดิมจาก Sheet)'],['r12','9. สมาชิกที่พ้นสภาพ (ลาออก / จำหน่ายออก / เสียชีวิต)'],
- ['r8','ส่งนายทะเบียน: ทะเบียนส่วนที่เปลี่ยนแปลงรายไตรมาส (มาตรา 36)'],['r10','ส่งนายทะเบียน: เงินสดในมือและเงินฝาก ณ 30 มิ.ย. (มาตรา 37)'],['r9','ความครบถ้วนของข้อมูลทะเบียน']];
+ ['r7','4. เงินล่วงหน้าคงเหลือรายคน'],['r4','5. สมาชิกเงินล่วงหน้าต่ำกว่าเกณฑ์ / ค้างชำระ'],['r5','6. การจ่ายเงินสงเคราะห์ทายาท'],['r6','7. สรุปรับเงินรายกลุ่ม'],['r11','8. รายชื่อผู้เสียชีวิต (ศพที่บันทึก + ข้อมูลเดิมจาก Sheet)'],['r12','9. สมาชิกที่พ้นสภาพ (ลาออก / จำหน่ายออก / เสียชีวิต)'],['r13','10. รายชื่อสมาชิกคงเหลือ ณ สิ้นงวด (ส.ฌ.ก. 12)'],
+ ['r8','ส่งนายทะเบียน: ทะเบียนส่วนที่เปลี่ยนแปลงรายไตรมาส (ส.ฌ.ก. 1 / มาตรา 36)'],['r10','ส่งนายทะเบียน: เงินสดในมือและเงินฝาก ณ 30 มิ.ย. (ส.ฌ.ก. 4 / มาตรา 37)'],['r14','ส่งนายทะเบียน: รายการรับ-จ่ายเงินสงเคราะห์ในรอบปี (ส.ฌ.ก. 11 / มาตรา 38)'],['r9','ความครบถ้วนของข้อมูลทะเบียน']];
 let RPT={r:'r1',ym:'',br:'',g:''};
 async function pageReports(){
   RPT.ym=RPT.ym||curYm();
@@ -706,13 +706,26 @@ async function pageReports(){
    <button class="pri" id="rpgo">แสดง</button></div>
    <div class="notice" style="margin-top:10px">ยอดเงินในระบบเป็นยอดทดลองจาก Google Sheet (ณ 30 พ.ย. 69) จนกว่าจะนำเข้ายอดยกมาหลังปิดบัญชี 31 ธ.ค. 69</div>
    <div id="rpout" style="margin-top:8px"></div></div>`;
-  const sync=()=>{RPT={r:$('#rpt').value,ym:$('#rpm').value,br:$('#rpb').value,g:$('#rpg').value};$('#rpgw').style.display=['r7','r4','r8','r11','r12'].includes(RPT.r)?'':'none';};
+  const sync=()=>{RPT={r:$('#rpt').value,ym:$('#rpm').value,br:$('#rpb').value,g:$('#rpg').value};$('#rpgw').style.display=['r7','r4','r8','r11','r12','r13','r14'].includes(RPT.r)?'':'none';};
   ['#rpt','#rpm','#rpb','#rpg'].forEach(s=>$(s).onchange=()=>{sync();renderReport()});$('#rpgo').onclick=()=>{sync();renderReport()};sync();renderReport();
 }
 async function renderReport(){
   const {r,ym,br,g}=RPT,from=ym+'-01',to=lastDay(ym),out=$('#rpout');out.innerHTML='<p class="muted">กำลังโหลด...</p>';
   try{
-  if(['r8','r9','r10'].includes(r)){await reportRegistrar(r,ym,br,g,out);return;}
+  if(['r8','r9','r10','r14'].includes(r)){await reportRegistrar(r,ym,br,g,out);return;}
+  if(r==='r13'){
+    const rows=await fetchAll(()=>{let q=sb.rpc('rpt_members_as_of',{p_ym:ym}).select('group_code,branch_code,branch_name,reg_no,prefix,first_name,last_name,member_type,join_date,status,advance_now,notice_due');
+      if(br)q=q.eq('branch_code',br);if(g)q=q.eq('group_code',g);return q.order('group_code').order('reg_no');});
+    rows.sort((a,b)=>Number(a.group_code)-Number(b.group_code)||String(a.reg_no).localeCompare(String(b.reg_no),undefined,{numeric:true}));
+    const S={adv:0,nd:0};rows.forEach(x=>{S.adv+=+x.advance_now||0;S.nd+=+x.notice_due||0});
+    const head=[['ลำดับ'],['กลุ่ม'],['สาขา'],['เลขทะเบียน'],['ชื่อ-สกุล'],['ประเภทสมาชิก'],['วันที่เข้า'],['สถานะ'],['เงินล่วงหน้าคงเหลือ',1],['ใบแจ้งยอดค้าง',1]];
+    const trs=rows.map((x,i)=>[i+1,esc(x.group_code),esc(x.branch_name),esc(x.reg_no),esc(nameOf(x)),esc(x.member_type||''),x.join_date?thDate(x.join_date):'',STATUS_TH[x.status]||esc(x.status),'<b>'+baht(x.advance_now)+'</b>',+x.notice_due?baht(x.notice_due):'']);
+    const foot=['','รวม '+n0(rows.length)+' ราย','','','','','','',baht(S.adv),baht(S.nd)];
+    out.innerHTML=`<div class="row" style="justify-content:space-between;align-items:center"><h3 style="margin:0">รายชื่อสมาชิกคงเหลือ ณ สิ้นงวด ${ymTh(ym)} (${thDate(to)})${g?' กลุ่ม '+esc(g):''}${br?' สาขา'+esc(brName(br)):''}</h3><button class="pri" id="r13pr">พิมพ์แบบฟอร์มทางการ (ส.ฌ.ก. 12)</button></div>
+     <div class="kpi" style="margin-top:8px"><div><span class="muted">สมาชิกคงเหลือ</span><b>${n0(rows.length)} ราย</b></div><div><span class="muted">เงินล่วงหน้าคงเหลือรวม</span><b>${baht(S.adv)}</b></div><div><span class="muted">ใบแจ้งยอดค้างรวม</span><b>${baht(S.nd)}</b></div></div>
+     <p class="muted">คัดกรองตามเงื่อนไขเดียวกับ "คงเหลือสิ้นเดือน" ในรายงานทะเบียนคุมสมาชิก (ไม่รวมผู้รออนุมัติ และผู้ที่เสียชีวิต/พ้นสภาพภายในงวด)</p>`+
+     tbl('r13tab',head,trs,foot);
+    $('#r13pr').onclick=()=>printRegForm('รายงานสมาชิกคงเหลือและเงินสงเคราะห์ล่วงหน้าคงเหลือ (แบบ ส.ฌ.ก. 12)',`ณ วันที่ ${thLong(to)}${g?' กลุ่ม '+g:''}${br?' สาขา'+brName(br):''}`,head,trs,foot,`รวมสมาชิกคงเหลือทั้งสิ้น ${n0(rows.length)} ราย · เงินสงเคราะห์ล่วงหน้าคงเหลือรวม ${baht(S.adv)} บาท (${bahtText(S.adv)})`,'landscape');return;}
   if(r==='r12'){const ST=['resigned','terminated','deceased'];
     const [M,BAL]=await Promise.all([fetchAll(()=>{let q=sb.from('members').select('id,reg_no,prefix,first_name,last_name,group_code,status,left_date,left_reason,left_resolution,deaths(death_date,case_no,case_year),opening_balances(as_of,legacy_monthly,headers:raw->headers)').in('status',ST);
         if(br)q=q.in('group_code',GROUPS.filter(x=>x.branch_code===br).map(x=>x.code));if(g)q=q.eq('group_code',g);return q.order('group_code').order('reg_no');}),
@@ -1266,14 +1279,23 @@ async function printPayout(id){
 /* ===== รายงานส่งนายทะเบียน ===== */
 const quarterOf=ym=>{const [y,m]=ym.split('-').map(Number);const q=Math.ceil(m/3);const s=y+'-'+String(q*3-2).padStart(2,'0')+'-01',e=lastDay(y+'-'+String(q*3).padStart(2,'0'));return {q,y,s,e}};
 const addDaysISO=(s,n)=>{const d=new Date(s+'T00:00:00');d.setDate(d.getDate()+n);return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0')};
+function printRegForm(title,period,head,rows,foot,note,orient='landscape'){
+  const body=`<table class="grid"><thead><tr>${head.map(h=>`<th>${esc(h[0])}</th>`).join('')}</tr></thead><tbody>
+   ${rows.length?rows.map((r,idx)=>`<tr${idx===rows.length-1?' class="last"':''}>${r.map((c,i)=>`<td class="${head[i]&&head[i][1]?'num':''}">${c??''}</td>`).join('')}</tr>`).join(''):`<tr class="last"><td colspan="${head.length}" class="c">ไม่มีรายการ</td></tr>`}
+   ${foot?`<tr class="gtot">${foot.map((c,i)=>`<td class="${head[i]&&head[i][1]?'num':''}">${c??''}</td>`).join('')}</tr>`:''}
+  </tbody></table>`;
+  printFS(fsPage(title,period,body,note),orient);
+}
 async function reportRegistrar(r,ym,br,g,out){
   if(r==='r8'){const Q=quarterOf(ym);const {data,error}=await sb.rpc('rpt_register_changes',{p_from:Q.s,p_to:Q.e});if(error)throw error;const L=data.filter(x=>(!br||x.branch_code===br)&&(!g||x.group_code===g));
     const cnt=k=>L.filter(x=>x.change===k).length;const priv=can(...PRIV_ROLES);
-    out.innerHTML=`<h3>ทะเบียนสมาชิกส่วนที่เปลี่ยนแปลง ไตรมาส ${Q.q}/${Q.y+543} (${thDate(Q.s)} ถึง ${thDate(Q.e)})</h3>
+    const head=[['ลำดับ'],['การเปลี่ยนแปลง'],['วันที่'],['เลขทะเบียน'],['ชื่อ-สกุล'],['เพศ'],['เลขประจำตัวประชาชน'],['วันเกิด / อายุ'],['ที่อยู่'],['กลุ่ม'],['ผู้รับเงิน'],['หมายเหตุ']];
+    const trs=L.map((x,i)=>[i+1,esc(x.change),thDate(x.change_date),esc(x.reg_no),esc(nameOf(x)),esc(x.gender),esc(x.national_id),x.birth_date?thDate(x.birth_date)+' ('+thAge(x.birth_date)+')':'',esc(x.address),esc(x.group_code),esc(x.beneficiaries),esc(x.detail)]);
+    out.innerHTML=`<div class="row" style="justify-content:space-between;align-items:center"><h3 style="margin:0">ทะเบียนสมาชิกส่วนที่เปลี่ยนแปลง ไตรมาส ${Q.q}/${Q.y+543} (${thDate(Q.s)} ถึง ${thDate(Q.e)})</h3><button class="pri" id="r8pr">พิมพ์แบบฟอร์มทางการ (ส.ฌ.ก. 1)</button></div>
      <p class="muted">ส่งนายทะเบียนภายใน 30 วันหลังสิ้นไตรมาส คือภายใน <b>${thDate(addDaysISO(Q.e,30))}</b> (พ.ร.บ.การฌาปนกิจสงเคราะห์ มาตรา 36) · เข้าใหม่ ${cnt('เข้าใหม่')} · เสียชีวิต ${cnt('เสียชีวิต')} · ลาออก/พ้นสภาพ ${L.length-cnt('เข้าใหม่')-cnt('เสียชีวิต')} ราย
      ${priv?'':'<br>บทบาทของคุณดูเลขบัตรและที่อยู่ไม่ได้ ให้ผู้ดูแลหรือเจ้าหน้าที่เป็นผู้พิมพ์รายงานนี้'}</p>`+
-     tbl('r8tab',[['ลำดับ'],['การเปลี่ยนแปลง'],['วันที่'],['เลขทะเบียน'],['ชื่อ-สกุล'],['เพศ'],['เลขประจำตัวประชาชน'],['วันเกิด / อายุ'],['ที่อยู่'],['กลุ่ม'],['ผู้รับเงิน'],['หมายเหตุ']],
-      L.map((x,i)=>[i+1,esc(x.change),thDate(x.change_date),esc(x.reg_no),esc(nameOf(x)),esc(x.gender),esc(x.national_id),x.birth_date?thDate(x.birth_date)+' ('+thAge(x.birth_date)+')':'',esc(x.address),esc(x.group_code),esc(x.beneficiaries),esc(x.detail)]));}
+     tbl('r8tab',head,trs);
+    $('#r8pr').onclick=()=>printRegForm('ทะเบียนสมาชิกส่วนที่เปลี่ยนแปลง (แบบ ส.ฌ.ก. 1 / มาตรา 36)',`ไตรมาสที่ ${Q.q}/${Q.y+543} (${thLong(Q.s)} ถึง ${thLong(Q.e)})${g?' กลุ่ม '+g:''}${br?' สาขา'+brName(br):''}`,head,trs,null,`สรุปรายการเปลี่ยนแปลงทั้งสิ้น ${n0(L.length)} ราย (เข้าใหม่ ${cnt('เข้าใหม่')} ราย · เสียชีวิต ${cnt('เสียชีวิต')} ราย · ลาออก/พ้นสภาพ ${L.length-cnt('เข้าใหม่')-cnt('เสียชีวิต')} ราย)`,'landscape');}
   if(r==='r9'){const {data,error}=await sb.rpc('rpt_register_completeness');if(error)throw error;const L=data.filter(x=>!br||x.branch_code===br);const S={n:0,a:0,b:0,c:0,d:0,ok:0};
     L.forEach(x=>{S.n+=+x.n;S.a+=+x.no_id;S.b+=+x.no_birth;S.c+=+x.no_address;S.d+=+x.no_beneficiary;S.ok+=+x.complete});
     out.innerHTML=`<h3>ความครบถ้วนของข้อมูลทะเบียน (สมาชิกปกติ ถูกเตือน และรออนุมัติ)</h3><p class="muted">ข้อมูลจาก Sheet ไม่มีเลขบัตร วันเกิด ที่อยู่ และผู้รับเงิน ต้องเก็บเพิ่มจากใบสมัครเดิมหรือให้ผู้ประสานงานกลุ่มรวบรวม กรอกได้ที่หน้า "ทะเบียนสมาชิก" ปุ่ม "ดู"
@@ -1284,15 +1306,33 @@ async function reportRegistrar(r,ym,br,g,out){
   if(r==='r10'){const y=Number(ym.slice(0,4)),asOf=y+'-06-30',edit=can(...PRIV_ROLES);
     const [{data:F,error},{data:A,error:e2}]=await Promise.all([sb.from('fund_balances').select('*').eq('as_of',asOf).order('account'),sb.rpc('rpt_advance',{p_date:asOf})]);if(error)throw error;if(e2)throw e2;
     const adv=(A||[]).reduce((s,x)=>s+Number(x.net),0),tot=(F||[]).reduce((s,x)=>s+Number(x.amount),0);
-    out.innerHTML=`<h3>รายงานเงินสดในมือและเงินฝาก ณ ${thDate(asOf)}</h3><p class="muted">ส่งนายทะเบียนภายใน 30 วัน คือภายใน <b>${thDate(addDaysISO(asOf,30))}</b> (มาตรา 37) · เปลี่ยนปีได้จากช่อง "เดือน / งวด" · กรอกยอดตามสมุดบัญชีและเงินสดที่นับได้ ณ วันนั้น</p>`+
+    out.innerHTML=`<div class="row" style="justify-content:space-between;align-items:center"><h3 style="margin:0">รายงานเงินสดในมือและเงินฝาก ณ ${thDate(asOf)}</h3><button class="pri" id="r10pr">พิมพ์แบบฟอร์มทางการ (ส.ฌ.ก. 4)</button></div>
+     <p class="muted">ส่งนายทะเบียนภายใน 30 วัน คือภายใน <b>${thDate(addDaysISO(asOf,30))}</b> (มาตรา 37) · เปลี่ยนปีได้จากช่อง "เดือน / งวด" · กรอกยอดตามสมุดบัญชีและเงินสดที่นับได้ ณ วันนั้น</p>`+
      tbl('r10tab',[['บัญชี'],['ยอดเงิน',1],['หมายเหตุ']],(F||[]).map(x=>[esc(x.account),edit?`<input type="number" step="0.01" data-fid="${x.id}" value="${x.amount}" style="width:150px;text-align:right">`:baht(x.amount),esc(x.note)]),['รวม',baht(tot),''])+
      (edit?`<div class="row" style="margin-top:8px"><label>บัญชี<input id="fa" list="facc" placeholder="เช่น เงินฝากออมทรัพย์สหกรณ์ เลขที่ ..."><datalist id="facc"><option>เงินสดในมือ</option><option>เงินฝากออมทรัพย์สหกรณ์</option><option>เงินฝากประจำสหกรณ์</option></datalist></label>
       <label style="max-width:170px">ยอดเงิน<input type="number" step="0.01" id="fv"></label><label>หมายเหตุ<input id="fn"></label><button id="fadd">เพิ่ม</button></div><div id="fmsg"></div>`:'')+
      `<h3>ตัวเลขประกอบจากระบบ ณ วันเดียวกัน</h3><div class="kpi"><div><span class="muted">เงินสงเคราะห์ล่วงหน้าของสมาชิก (สุทธิ)</span><b>${baht(adv)}</b></div><div><span class="muted">เงินสดและเงินฝากที่กรอก</span><b>${baht(tot)}</b></div></div>
      <p class="muted">เงินฝากควรมากกว่าเงินล่วงหน้าของสมาชิก เพราะเป็นเงินที่สมาคมถือแทนสมาชิก ส่วนต่างคือเงินกองทุนค่าจัดการและเงินรอจ่ายทายาท</p>`;
+    $('#r10pr').onclick=()=>printRegForm('รายงานจำนวนเงินที่มีอยู่ในมือและในธนาคาร (แบบ ส.ฌ.ก. 4 / มาตรา 37)',`ณ วันที่ ${thLong(asOf)}`,[['ลำดับ'],['รายการบัญชี / เงินสด'],['จำนวนเงิน (บาท)',1],['หมายเหตุ']],
+      (F||[]).map((x,i)=>[i+1,esc(x.account),baht(x.amount),esc(x.note||'')]),['','รวมเงินสดในมือและเงินฝากทั้งสิ้น',baht(tot),''],
+      `รวมทั้งสิ้น ${baht(tot)} บาท (${bahtText(tot)}) · ตัวเลขประกอบจากระบบ: เงินสงเคราะห์ล่วงหน้าคงเหลือของสมาชิก ณ วันเดียวกัน ${baht(adv)} บาท`,'portrait');
     const save=async(row)=>{const {error}=await sb.from('fund_balances').upsert(row,{onConflict:'as_of,account'});if(error)$('#fmsg').innerHTML=`<p class="err">${esc(error.message)}</p>`;else renderReport();};
     if($('#fadd'))$('#fadd').onclick=()=>{if(!$('#fa').value.trim()||$('#fv').value==='')return;save({as_of:asOf,account:$('#fa').value.trim(),amount:Number($('#fv').value),note:$('#fn').value.trim()||null});};
     out.querySelectorAll('input[data-fid]').forEach(i=>i.onchange=async()=>{const {error}=await sb.from('fund_balances').update({amount:Number(i.value)}).eq('id',i.dataset.fid);if(error)alert(error.message);renderReport();});}
+  if(r==='r14'){const y=Number(ym.slice(0,4));
+    const {data,error}=await sb.rpc('rpt_annual_benefits',{p_year:y});if(error)throw error;
+    const L=(data||[]).filter(x=>(!br||x.branch_code===br)&&(!g||x.group_code===g));
+    const S={due:0,got:0,adm:0,p1:0,p2:0,pt:0};L.forEach(x=>{S.due+=+x.due||0;S.got+=+x.got||0;S.adm+=+x.admin_fee||0;S.p1+=+x.paid1_net||0;S.p2+=+x.paid2_net||0;S.pt+=+x.paid_total||0});
+    const head=[['ลำดับ'],['งวด'],['เลขศพ'],['วันที่เสียชีวิต'],['กลุ่ม'],['เลขทะเบียน'],['ชื่อ-สกุลผู้เสียชีวิต'],['ผู้รับเงิน'],['เรียกเก็บ',1],['เก็บได้ ณ ปิดงวด',1],['ค่าจัดการ',1],['จ่ายงวด 1',1],['จ่ายงวด 2',1],['รวมจ่ายแล้ว',1]];
+    const trs=L.map((x,i)=>[i+1,ymShort(x.ym)+(x.cycle_status==='draft'?' (ร่าง)':''),`${x.case_no}/${Number(x.case_year)+543}`,thDate(x.death_date),esc(x.group_code),esc(x.reg_no),esc(x.member_name),esc(x.beneficiary),
+      baht(x.due),baht(x.got),baht(x.admin_fee),+x.paid1_net?baht(x.paid1_net)+(x.paid1_date?`<br><small>${thDate(x.paid1_date)}</small>`:''):'',+x.paid2_net?baht(x.paid2_net)+(x.paid2_date?`<br><small>${thDate(x.paid2_date)}</small>`:''):'',baht(x.paid_total)]);
+    const foot=['','รวม '+n0(L.length)+' ศพ','','','','','','',baht(S.due),baht(S.got),baht(S.adm),baht(S.p1),baht(S.p2),baht(S.pt)];
+    out.innerHTML=`<div class="row" style="justify-content:space-between;align-items:center"><h3 style="margin:0">รายการรับ-จ่ายเงินสงเคราะห์ในรอบปี พ.ศ. ${y+543}${g?' กลุ่ม '+esc(g):''}${br?' สาขา'+esc(brName(br)):''}</h3><button class="pri" id="r14pr">พิมพ์แบบฟอร์มทางการ (ส.ฌ.ก. 11)</button></div>
+     <p class="muted">ส่งนายทะเบียนพร้อมงบดุลประจำปีภายใน 30 วันหลังที่ประชุมใหญ่อนุมัติ (มาตรา 38) · เปลี่ยนปีได้จากช่อง "เดือน / งวด"</p>
+     <div class="kpi"><div><span class="muted">จำนวนศพทั้งปี</span><b>${n0(L.length)} ศพ</b></div><div><span class="muted">เรียกเก็บรวม</span><b>${baht(S.due)}</b></div><div><span class="muted">เก็บได้ ณ ปิดงวด</span><b>${baht(S.got)}</b></div><div><span class="muted">หักค่าจัดการ</span><b>${baht(S.adm)}</b></div><div><span class="muted">จ่ายทายาทแล้วรวม</span><b>${baht(S.pt)}</b></div></div>`+
+     tbl('r14tab',head,trs,foot);
+    $('#r14pr').onclick=()=>printRegForm('รายการรับ-จ่ายเงินสงเคราะห์ในรอบปี (แบบ ส.ฌ.ก. 11 / มาตรา 38)',`ประจำปี พ.ศ. ${y+543} (1 มกราคม ${y+543} ถึง 31 ธันวาคม ${y+543})${g?' กลุ่ม '+g:''}${br?' สาขา'+brName(br):''}`,head,trs,foot,
+      `รวมทั้งปี ${n0(L.length)} ศพ · เรียกเก็บ ${baht(S.due)} บาท · เก็บได้ ณ ปิดงวด ${baht(S.got)} บาท · ค่าจัดการ ${baht(S.adm)} บาท · จ่ายทายาทแล้วรวม ${baht(S.pt)} บาท (${bahtText(S.pt)})`,'landscape');}
 }
 
 /* ===== ผู้ใช้งานและสิทธิ์ ===== */
