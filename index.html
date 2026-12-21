@@ -31,6 +31,11 @@ button{font:inherit;cursor:pointer;border-radius:8px;border:1px solid var(--line
 button.pri{background:var(--pri);border-color:var(--pri);color:#fff}button.bad{color:var(--bad);border-color:#f0b4ae}
 button:disabled{opacity:.5;cursor:default}
 input,select,textarea{font:inherit;padding:7px 9px;border:1px solid var(--line);border-radius:8px;background:#fff;min-width:0}
+input[type="date"]{position:relative;color:transparent!important;cursor:pointer}
+input[type="date"]::before{content:attr(data-dmy);position:absolute;left:9px;top:50%;transform:translateY(-50%);color:var(--ink);pointer-events:none;white-space:nowrap}
+input[type="date"][data-dmy=""]::before{content:"วว/ดด/ปปปป";color:var(--muted)}
+input[type="date"]::-webkit-datetime-edit{color:transparent}
+input[type="date"]::-webkit-calendar-picker-indicator{cursor:pointer;position:relative;z-index:2;opacity:.75}
 label{display:flex;flex-direction:column;gap:4px;font-size:13px;color:var(--muted)}
 .row{display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end}.row>label{flex:1;min-width:150px}
 table{width:100%;border-collapse:collapse}th,td{padding:7px 8px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}
@@ -87,6 +92,13 @@ const $=s=>document.querySelector(s);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const baht=n=>n==null||n===''?'':Number(n).toLocaleString('th-TH',{minimumFractionDigits:2,maximumFractionDigits:2});
 const thDate=s=>s?new Date(s).toLocaleDateString('th-TH',{year:'numeric',month:'short',day:'numeric'}):'';
+const fmtDMY=v=>{if(!v||!/^\d{4}-\d{2}-\d{2}$/.test(v))return'';const [y,m,d]=v.split('-');return `${d}/${m}/${+y+543}`;};
+const syncDateEl=el=>{if(el&&el.type==='date')el.dataset.dmy=fmtDMY(el.value);};
+const syncAllDates=(root=document)=>root.querySelectorAll('input[type="date"]').forEach(syncDateEl);
+document.addEventListener('input',e=>syncDateEl(e.target));
+document.addEventListener('change',e=>syncDateEl(e.target));
+document.addEventListener('click',e=>{const el=e.target;if(el&&el.tagName==='INPUT'&&el.type==='date'&&!el.disabled&&el.showPicker){try{el.showPicker()}catch(_){}}});
+new MutationObserver(ms=>{for(const m of ms)m.addedNodes.forEach(n=>{if(n.nodeType===1){if(n.matches&&n.matches('input[type="date"]'))syncDateEl(n);else if(n.querySelectorAll)syncAllDates(n);}});}).observe(document.documentElement,{childList:true,subtree:true});
 const thDT=s=>s?new Date(s).toLocaleString('th-TH',{dateStyle:'medium',timeStyle:'short'}):'';
 const can=(...r)=>ME&&r.includes(ME.role);
 const nameOf=m=>`${m.prefix||''}${m.first_name||''} ${m.last_name||''}`.trim();
