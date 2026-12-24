@@ -204,7 +204,7 @@ async function loadKpi(){
   const [all,act,dec,res,ter,pen]=await Promise.all([c(),c('active'),c('deceased'),c('resigned'),c('terminated'),c('pending')]);
   const n=r=>r.error?'-':(r.count||0).toLocaleString();
   if(!$('#kpi'))return;
-  $('#kpi').innerHTML=`<div><span class="muted">รายชื่อในทะเบียนทั้งหมด</span><b>${n(all)}</b></div>
+  $('#kpi').innerHTML=`<div><span class="muted">ทะเบียนทั้งหมด</span><b>${n(all)}</b></div>
   <div><span class="muted">สถานะปกติ</span><b>${n(act)}</b></div>
   <div><span class="muted">เสียชีวิต</span><b>${n(dec)}</b></div>
   <div><span class="muted">ลาออก</span><b>${n(res)}</b></div>
@@ -2001,7 +2001,7 @@ function printTemp(it){
 let OMF={q:'',g:'',st:'',page:0};
 function pageMembersOffline(){
   const M=SNAP.members,cnt=s=>M.filter(m=>m.status===s).length;
-  $('#main').innerHTML=`<div class="card"><div class="kpi"><div><span class="muted">รายชื่อในทะเบียนทั้งหมด</span><b>${M.length.toLocaleString()}</b></div><div><span class="muted">สถานะปกติ</span><b>${cnt('active').toLocaleString()}</b></div><div><span class="muted">เสียชีวิต</span><b>${cnt('deceased').toLocaleString()}</b></div><div><span class="muted">ลาออก</span><b>${cnt('resigned').toLocaleString()}</b></div><div><span class="muted">จำหน่ายออก</span><b>${cnt('terminated').toLocaleString()}</b></div>
+  $('#main').innerHTML=`<div class="card"><div class="kpi"><div><span class="muted">ทะเบียนทั้งหมด</span><b>${M.length.toLocaleString()}</b></div><div><span class="muted">สถานะปกติ</span><b>${cnt('active').toLocaleString()}</b></div><div><span class="muted">เสียชีวิต</span><b>${cnt('deceased').toLocaleString()}</b></div><div><span class="muted">ลาออก</span><b>${cnt('resigned').toLocaleString()}</b></div><div><span class="muted">จำหน่ายออก</span><b>${cnt('terminated').toLocaleString()}</b></div>
   <div><span class="muted">ใบสมัครรออนุมัติ</span><b>${cnt('pending').toLocaleString()}</b></div><div><span class="muted">ข้อมูล ณ</span><b style="font-size:15px">${thDT(SNAP.at)}</b></div></div></div>
   <div class="card"><div class="row"><label>ค้นหา (ชื่อ สกุล หรือเลขทะเบียน)<input id="mq" value="${esc(OMF.q)}"></label>
    <label style="max-width:160px">กลุ่ม<select id="mg">${groupOpts(OMF.g)}</select></label>
