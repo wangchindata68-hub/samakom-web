@@ -50,6 +50,7 @@ tfoot th{position:static;background:#edf1f6;color:var(--ink)}
 .scroll{max-height:62vh;overflow:auto;border:1px solid var(--line);border-radius:10px}
 .kpi{display:flex;gap:12px;flex-wrap:wrap}.kpi div{flex:1;min-width:150px;background:#f8fafc;border:1px solid var(--line);border-radius:10px;padding:10px}
 .kpi b{display:block;font-size:20px}
+@media(min-width:768px){#kpi{flex-wrap:nowrap;gap:8px}#kpi>div{min-width:0;padding:8px;display:flex;flex-direction:column;justify-content:space-between}#kpi .muted{font-size:13px;line-height:1.35}}
 dialog{border:none;border-radius:14px;padding:0;max-width:760px;width:94vw}dialog .card{margin:0;border:none}
 dialog::backdrop{background:#0006}
 .hidden{display:none!important}
